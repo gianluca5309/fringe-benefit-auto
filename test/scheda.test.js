@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { leggiXlsx } from "../js/xlsx-reader.js";
-import { leggiScheda, valutaVeicolo, assegnatariRipetuti } from "../js/scheda.js";
+import { leggiScheda, valutaVeicolo, assegnatariRipetuti, verificaSoglie } from "../js/scheda.js";
 
 const qui = dirname(fileURLToPath(import.meta.url));
 const righeAci = JSON.parse(readFileSync(join(qui, "../data/aci-2026.json"), "utf8")).righe;
@@ -40,14 +40,15 @@ const ATTESI = [
   ["Veicoli (2)", "H", "date incoerenti", {"stato": "ERRORE"}],
   ["Veicoli (2)", "I", "stesso assegnatario", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "ripetuto": true}],
   ["Veicoli (2)", "J", "restituito nel 2025", {"stato": "FUORI_PERIODO"}],
-  ["Veicoli (2)", "K", "figli non so e somme mancanti", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "avvisiMin": 2}],
+  ["Veicoli (2)", "K", "figli non so e somme mancanti", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "avvisiMin": 1}],
   ["Veicoli (2)", "L", "date incollate come testo", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "periodo": ["2026-01-20", "2026-12-31"]}]
 ];
 
 // Importi calcolati a mano (costo ACI x 15.000 km x coefficiente x maggiorazioni x giorni/365).
 const IMPORTI = {
-  "nuova 2026 benzina": { annuo: 4176.0, periodo: 3958.62, mensile: 329.88, giorni: 346 },
+  "nuova 2026 benzina": { annuo: 4176.0, periodo: 3958.62, mensile: 329.88, giorni: 346, oltre1000: true, oltre2000: true },
   "CO2 2020 +50 +5": { annuo: 8004.15, periodo: 8004.15 },
+  "elettrica CO2 senza emissioni": { annuo: 1673.25, periodo: 1673.25, oltre1000: true, oltre2000: false },
 };
 
 let ok = 0;
@@ -110,8 +111,17 @@ for (const [foglio, colonna, nome, atteso] of ATTESI) {
     verifica(r?.fringeBenefitPeriodo === imp.periodo, `${descr}: periodo ${r?.fringeBenefitPeriodo}, atteso ${imp.periodo}`);
     if (imp.mensile) verifica(r?.fringeBenefitMensilePeriodo === imp.mensile, `${descr}: mensile ${r?.fringeBenefitMensilePeriodo}`);
     if (imp.giorni) verifica(r?.giorni === imp.giorni, `${descr}: giorni ${r?.giorni}`);
+    if (imp.oltre1000 !== undefined) {
+      const sg = verificaSoglie(r?.fringeBenefitPeriodo, scheda.annoImposta);
+      verifica(sg?.superaBase === imp.oltre1000, `${descr}: oltre 1.000 € ${sg?.superaBase}`);
+      verifica(sg?.superaConFigli === imp.oltre2000, `${descr}: oltre 2.000 € ${sg?.superaConFigli}`);
+    }
   }
 }
 
+// Soglie esattamente al limite: si superano solo oltre l'importo.
+const limite = verificaSoglie(1000, 2026);
+verifica(limite.superaBase === false && verificaSoglie(1000.01, 2026).superaBase === true, "soglia 1.000 € al limite");
+verifica(verificaSoglie(2000, 2026).superaConFigli === false && verificaSoglie(2000.01, 2026).superaConFigli === true, "soglia 2.000 € al limite");
 console.log(`Risultato: ${ok}/${ok + ko} verifiche superate.`);
 process.exit(ko === 0 ? 0 : 1);

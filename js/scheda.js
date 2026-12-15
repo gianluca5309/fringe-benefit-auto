@@ -12,6 +12,7 @@
 
 import { serialeAData } from "./xlsx-reader.js";
 import { computeFringeBenefit } from "./engine.js";
+import { SOGLIE_ESENZIONE } from "./config.js";
 
 export const VOCE_NON_PRESENTE = "» Modello non presente nell'elenco";
 
@@ -42,7 +43,6 @@ const ETICHETTE = [
   ["accessoriDescrizione", "Descrizione e costo degli accessori"],
   ["sommeAddebitate", "Somme addebitate al dipendente"],
   ["figli", "Il dipendente ha dichiarato figli"],
-  ["altriBenefit", "Altri beni o servizi"],
   ["costoAnnuo", "Costo annuo del veicolo"],
   ["carburante", "Carburante annuo"],
   ["assicurazione", "Assicurazione, bollo e manutenzione"],
@@ -335,7 +335,6 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
       dati.kmLavoro = richiesto("kmLavoro", N("kmLavoro"));
     }
     dati.sommeAddebitate = N("sommeAddebitate");
-    dati.altriBenefit = N("altriBenefit");
     dati.figli = T("figli");
     return risultato("VALORE_NORMALE");
   }
@@ -433,20 +432,13 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
     avvisi.push("Accessori pagati dall'azienda senza descrizione: chiedere il dettaglio al cliente.");
   }
 
-  // ── Importi e soglia: se mancano si calcola comunque, con avviso ben visibile ──
+  // ── Importi: se mancano si calcola comunque, con avviso ben visibile ──
+  // "Figli a carico" è facoltativo: la pagina indica comunque se il valore
+  // supera sia la soglia di 1.000 € sia quella di 2.000 €.
   dati.sommeAddebitate = N("sommeAddebitate");
-  dati.altriBenefit = N("altriBenefit");
   dati.figli = T("figli");
   if (dati.sommeAddebitate === null) {
     avvisi.push("Somme addebitate al dipendente non indicate nella scheda: considerate pari a 0.");
-  }
-  if (dati.altriBenefit === null) {
-    avvisi.push("Altri beni e servizi non indicati nella scheda: considerati pari a 0 nella verifica della soglia.");
-  }
-  if (dati.figli === null || dati.figli === "Non so") {
-    avvisi.push(
-      `Figli fiscalmente a carico ${dati.figli === null ? "non indicati" : "\"Non so\""}: soglia di esenzione considerata 1.000 €, da verificare.`
-    );
   }
   const qualifica = QUALIFICA[dati.rapporto];
   if (!qualifica) avvisi.push("Rapporto con l'azienda non indicato: considerato \"Dipendente\".");
@@ -493,13 +485,29 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
     dataFinePeriodo: fine,
     accessoriNonAci,
     sommeTrattenute: dati.sommeAddebitate ?? 0,
-    altriFringeBenefitAnno: dati.altriBenefit ?? 0,
+    // Gli altri benefit del dipendente non si raccolgono più nella scheda:
+    // la soglia si verifica con i dati del cedolino (vedi verificaSoglie).
+    altriFringeBenefitAnno: 0,
     figliFiscalmenteACarico: dati.figli === "Sì",
     qualifica: qualifica ?? "DIPENDENTE",
     usoEsclusivamenteAziendale: false,
   };
 
   return risultato("CALCOLABILE", { input, rigaAci, fuoriElenco });
+}
+
+// Confronto del valore del veicolo con le due soglie di esenzione dell'anno
+// (1.000 € e, con figli fiscalmente a carico, 2.000 €). Si superano quando
+// il valore è maggiore della soglia, come nel motore.
+export function verificaSoglie(valore, annoImposta) {
+  const soglie = SOGLIE_ESENZIONE[annoImposta];
+  if (!soglie || valore === null || valore === undefined) return null;
+  return {
+    base: soglie.base,
+    conFigli: soglie.conFigli,
+    superaBase: valore > soglie.base,
+    superaConFigli: valore > soglie.conFigli,
+  };
 }
 
 // Avviso per lo stesso assegnatario su più colonne: la soglia di esenzione

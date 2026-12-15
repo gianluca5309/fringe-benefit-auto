@@ -54,8 +54,14 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
 - **Dati mancanti:** i dati che determinano regime e valore (modello,
   date, tipo di assegnazione, accessori, data dell'ordine per le consegne
   del 2025, CO2 nel regime CO2) bloccano il calcolo del veicolo e sono
-  elencati. Somme addebitate, altri benefit e figli a carico mancanti non
-  lo bloccano: valgono 0 / "No" con avviso esplicito.
+  elencati. Le somme addebitate mancanti non lo bloccano: valgono 0, con
+  avviso esplicito.
+- **Soglie di esenzione:** per ogni veicolo la pagina indica se il valore
+  del periodo supera 1.000 € e se supera 2.000 € (soglie dell'anno da
+  `SOGLIE_ESENZIONE`). "Figli a carico" nella scheda è facoltativo e solo
+  informativo; gli altri benefit del dipendente non si raccolgono nella
+  scheda (si verificano con i dati del cedolino), quindi al motore si
+  passa `altriFringeBenefitAnno: 0`.
 - **Auto elettriche nel regime CO2:** la scheda non chiede le emissioni;
   si considerano 0 g/km, con avviso.
 - **Esportazione:** file CSV per Excel italiano (separatore ";", virgola

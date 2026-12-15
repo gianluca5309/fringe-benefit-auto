@@ -13,6 +13,7 @@ import {
   messaggioLeggibile,
   NOMI_CAMPI,
   VOCE_NON_PRESENTE,
+  verificaSoglie,
 } from "./scheda.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,6 +33,11 @@ function dataIt(iso) {
   if (!iso) return "—";
   const [y, m, d] = iso.split("-");
   return `${d}/${m}/${y}`;
+}
+
+// Importo intero con il punto delle migliaia anche a 4 cifre (1.000, 2.000).
+function migliaia(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
 function percento(c) {
@@ -106,12 +112,22 @@ function badgeEsito(e) {
   }
 }
 
+function soglieVeicolo(e) {
+  return e.stato === "CALCOLATO"
+    ? verificaSoglie(e.risultato.fringeBenefitPeriodo, stato.scheda.annoImposta)
+    : null;
+}
+
+function badgeSoglia(importo, supera) {
+  return supera
+    ? `<span class="esito attenzione">Supera ${migliaia(importo)} €</span>`
+    : `<span class="esito neutro">Non supera ${migliaia(importo)} €</span>`;
+}
+
 function cellaSoglia(e) {
-  if (e.stato !== "CALCOLATO") return "—";
-  const r = e.risultato;
-  return r.superaSoglia
-    ? `<span class="esito attenzione">Supera ${euro(r.soglia)}</span>`
-    : `<span class="esito neutro">Entro ${euro(r.soglia)}</span>`;
+  const s = soglieVeicolo(e);
+  if (!s) return "—";
+  return `${badgeSoglia(s.base, s.superaBase)}<br>${badgeSoglia(s.conFigli, s.superaConFigli)}`;
 }
 
 // Descrizione del veicolo: voce ACI scelta, oppure la descrizione libera
@@ -141,7 +157,7 @@ function rigaTabella(e) {
       <td class="num">${r ? euro(r.fringeBenefitAnnuoIntero) : "—"}</td>
       <td class="num"><strong>${r ? euro(r.fringeBenefitPeriodo) : "—"}</strong></td>
       <td class="num">${r ? euro(r.fringeBenefitMensilePeriodo) : "—"}</td>
-      <td>${cellaSoglia(e)}</td>
+      <td class="soglie">${cellaSoglia(e)}</td>
       <td><button type="button" class="link btn-dettaglio" data-indice="${e.indice}" aria-expanded="false">Dettaglio${nAvvisi ? ` (${nAvvisi} avvis${nAvvisi === 1 ? "o" : "i"})` : ""}</button></td>
     </tr>
     <tr class="riga-dettaglio" id="dettaglio-${e.indice}" hidden>
@@ -214,8 +230,7 @@ function dettaglio(e) {
       ${voce("Tipo di assegnazione", esc(d.tipoAssegnazione))}
       ${voce("Giorni e mesi nel 2026", `${r.giorni} giorni · ${r.mesiCompetenza} mesi`)}
       ${voce("Somme addebitate", euro(d.sommeAddebitate ?? 0))}
-      ${voce("Altri benefit nell'anno", euro(d.altriBenefit ?? 0))}
-      ${voce("Totale ai fini della soglia", `${euro(r.totaleBenefit)} su ${euro(r.soglia)}`)}
+      ${voce("Figli a carico (dalla scheda)", esc(d.figli ?? "non indicato"))}
     </div>
     <p class="motivazione"><strong>Regime:</strong> ${esc(messaggioLeggibile(r.motivazioneRegime))}</p>
     <p class="motivazione"><strong>Coefficiente:</strong> ${esc(r.motivazioneCoefficiente)}</p>
@@ -225,9 +240,10 @@ function dettaglio(e) {
         .map((b) => `<tr><td>${b.passo}</td><td>${esc(b.descrizione)}</td><td>${esc(b.operazione)}</td><td class="valore">${euro(b.valoreDopo)}</td></tr>`)
         .join("")}</tbody>
     </table>
-    <p class="motivazione">${r.superaSoglia
-      ? `Soglia superata: l'intero importo (${euro(r.imponibileDopoSoglia)}, compresi gli altri benefit) diventa imponibile.`
-      : "Entro la soglia di esenzione, salvo altri benefit non comunicati."}</p>`);
+    <p class="motivazione"><strong>Soglie di esenzione</strong> (valore del periodo ${euro(r.fringeBenefitPeriodo)}):
+      ${soglieVeicolo(e).superaBase ? "supera" : "non supera"} ${migliaia(soglieVeicolo(e).base)} € ·
+      ${soglieVeicolo(e).superaConFigli ? "supera" : "non supera"} ${migliaia(soglieVeicolo(e).conFigli)} €.
+      La soglia si verifica sul totale dei benefit dell'anno del dipendente, compresi quelli del cedolino.</p>`);
   }
 
   if (e.avvisi.length) {
@@ -331,12 +347,12 @@ function esportaCsv() {
     "Esito", "Regime", "Coefficiente", "Maggiorazione 50%", "Maggiorazione 5%",
     "Valore annuo intero (EUR)", "Dal", "Al", "Giorni", "Mesi",
     "Somme addebitate (EUR)", "Valore periodo (EUR)", "Mensile (EUR)",
-    "Altri benefit (EUR)", "Totale benefit (EUR)", "Soglia (EUR)", "Supera soglia",
-    "Imponibile dopo soglia (EUR)", "Note",
+    "Supera 1.000 EUR", "Supera 2.000 EUR", "Figli a carico (scheda)", "Note",
   ];
   const righe = stato.esiti.map((e) => {
     const d = e.prep.dati;
     const r = e.risultato;
+    const sg = soglieVeicolo(e);
     const note = [
       ...e.prep.mancanti.filter((k) => k !== "costoKmManuale").map((k) => `Mancante: ${NOMI_CAMPI[k] ?? k}`),
       ...(e.prep.mancanti.includes("costoKmManuale") ? ["Modello fuori elenco ACI: inserire il costo al km"] : []),
@@ -357,9 +373,9 @@ function esportaCsv() {
       r ? dataIt(d.periodoInizio) : "", r ? dataIt(d.periodoFine) : "",
       r ? String(r.giorni) : "", r ? String(r.mesiCompetenza) : "",
       numCsv(d.sommeAddebitate), r ? numCsv(r.fringeBenefitPeriodo) : "",
-      r ? numCsv(r.fringeBenefitMensilePeriodo) : "", numCsv(d.altriBenefit),
-      r ? numCsv(r.totaleBenefit) : "", r ? numCsv(r.soglia) : "",
-      r ? (r.superaSoglia ? "Sì" : "No") : "", r ? numCsv(r.imponibileDopoSoglia) : "",
+      r ? numCsv(r.fringeBenefitMensilePeriodo) : "",
+      sg ? (sg.superaBase ? "Sì" : "No") : "", sg ? (sg.superaConFigli ? "Sì" : "No") : "",
+      testoCsv(d.figli ?? ""),
       testoCsv(note),
     ].join(";");
   });

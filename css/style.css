@@ -682,6 +682,10 @@ table.riepilogo-veicoli tr.riga-dettaglio > td {
   padding: 0.75rem 0.9rem 1rem;
 }
 
+table.riepilogo-veicoli td.soglie .esito {
+  white-space: nowrap;
+}
+
 table.riepilogo-veicoli button.link {
   white-space: nowrap;
   padding: 0;
