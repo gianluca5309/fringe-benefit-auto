@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Importa scheda cliente — fringe benefit auto 2026</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div class="app-shell app-shell-largo">
+
+  <header class="app-header">
+    <p class="nav-pagine"><a href="index.html">← Calcolo di un singolo veicolo</a></p>
+    <h1>Importa la scheda compilata dal cliente</h1>
+    <p class="sottotitolo">
+      Calcolo del fringe benefit per tutti i veicoli della scheda raccolta
+      dati, secondo l'art. 51 c.4 lett. a) TUIR come modificato dal
+      D.Lgs. 7 agosto 2026 n. 148.
+    </p>
+  </header>
+
+  <section class="step-panel">
+    <h2>Carica la scheda</h2>
+    <label class="zona-file" id="zona-file" for="file-input">
+      <input type="file" id="file-input" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+      <span class="zona-file-titolo">Scegli il file Excel restituito dal cliente</span>
+      <span class="zona-file-aiuto">oppure trascinalo qui · formato .xlsx</span>
+    </label>
+    <p class="aiuto">
+      Il file viene letto solo nel tuo browser: nessun dato viene inviato
+      in rete.
+    </p>
+    <div id="esito-caricamento" aria-live="polite"></div>
+  </section>
+
+  <section class="step-panel" id="sezione-risultati" hidden>
+    <h2 id="titolo-risultati">Risultati</h2>
+    <div class="griglia-dettaglio" id="riepilogo"></div>
+    <div id="avvisi-generali"></div>
+    <div class="tabella-scorrevole">
+      <table class="riepilogo-veicoli" id="tabella-veicoli">
+        <thead>
+          <tr>
+            <th>Veicolo</th>
+            <th>Targa</th>
+            <th>Assegnatario</th>
+            <th>Modello</th>
+            <th>Esito</th>
+            <th>Periodo 2026</th>
+            <th class="num">Valore annuo</th>
+            <th class="num">Valore periodo</th>
+            <th class="num">Mensile</th>
+            <th>Soglia</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="azioni">
+      <button type="button" id="btn-altro-file">Carica un'altra scheda</button>
+      <button type="button" class="primario" id="btn-esporta">Scarica i risultati (Excel)</button>
+    </div>
+  </section>
+
+  <footer class="app-footer">
+    Strumento di supporto al professionista: non sostituisce la verifica
+    del caso concreto. Valori non ufficiali, calcolati secondo
+    un'interpretazione della normativa che può contenere margini di
+    incertezza (segnalati dagli avvisi): verificare sempre con le fonti
+    ufficiali prima dell'uso in busta paga.
+  </footer>
+
+</div>
+
+<script type="module" src="js/importa-ui.js"></script>
+</body>
+</html>

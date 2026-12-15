@@ -591,6 +591,141 @@ footer.app-footer {
   color: var(--text-muted);
 }
 
+/* ── Pagina "Importa la scheda compilata dal cliente" ───────────────── */
+
+.app-shell.app-shell-largo {
+  max-width: 1280px;
+}
+
+.nav-pagine {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+}
+
+.nav-pagine a {
+  color: var(--accent);
+}
+
+.zona-file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 1.4rem 1rem;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-secondary);
+  cursor: pointer;
+  text-align: center;
+}
+
+.zona-file:hover,
+.zona-file.trascina {
+  border-color: var(--accent);
+  background: var(--info-bg);
+}
+
+.zona-file input[type="file"] {
+  max-width: 100%;
+}
+
+.zona-file-titolo {
+  font-weight: 600;
+}
+
+.zona-file-aiuto {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.tabella-scorrevole {
+  overflow-x: auto;
+  margin-top: 0.5rem;
+}
+
+table.riepilogo-veicoli {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.83rem;
+}
+
+table.riepilogo-veicoli th,
+table.riepilogo-veicoli td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.45rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+table.riepilogo-veicoli th {
+  background: var(--surface-secondary);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+table.riepilogo-veicoli .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+table.riepilogo-veicoli .mono {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+table.riepilogo-veicoli tr.riga-dettaglio > td {
+  background: var(--surface-secondary);
+  padding: 0.75rem 0.9rem 1rem;
+}
+
+table.riepilogo-veicoli button.link {
+  white-space: nowrap;
+  padding: 0;
+}
+
+.esito {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius);
+  border: 1px solid;
+  margin-bottom: 0.2rem;
+}
+
+.esito.ok {
+  border-color: var(--success-border);
+  color: var(--success-text);
+  background: var(--success-bg);
+}
+
+.esito.attenzione {
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+  background: var(--warning-bg);
+}
+
+.esito.errore {
+  border-color: var(--error-border);
+  color: var(--error-text);
+  background: var(--error-bg);
+}
+
+.esito.neutro {
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+  background: var(--surface);
+}
+
+.motivazione {
+  font-size: 0.85rem;
+  margin: 0.4rem 0;
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14161a;

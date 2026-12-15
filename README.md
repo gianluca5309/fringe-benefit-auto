@@ -24,6 +24,48 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `index.html` — struttura dei 4 passi (targa, valore base, dati contrattuali, risultato)
 - `css/style.css` — stile dello strumento (zero framework, zero CDN)
 - `package.json` — `"type": "module"`; `xlsx` come dev dependency solo per `tools/import-aci.js` (vedi sotto)
+- `importa.html` + `js/importa-ui.js` — pagina "Importa la scheda compilata dal cliente" (calcolo di tutti i veicoli di una scheda)
+- `js/xlsx-reader.js` — lettore minimo di file .xlsx, senza dipendenze (API standard: DecompressionStream, TextDecoder)
+- `js/scheda.js` — interpretazione della scheda raccolta dati e preparazione degli input del motore (funzioni pure)
+- `test/scheda.test.js` + `test/fixtures/scheda-prova.xlsx` — test dell'importazione: `node test/scheda.test.js`
+
+## Importazione della scheda raccolta dati (Fase 3)
+
+`importa.html` legge la "Scheda raccolta dati fringe benefit auto 2026"
+compilata dal cliente (un veicolo per colonna, anche su più fogli
+"Veicoli", "Veicoli (2)"…) e calcola tutti i veicoli in una volta.
+
+- **Nessun dato in rete:** il file viene letto nel browser da
+  `js/xlsx-reader.js`, scritto a mano senza librerie (il pacchetto `xlsx`
+  di npm resta escluso dal codice distribuito, vedi sotto).
+- **Modello e costo al km:** nella scheda il modello si sceglie dalle voci
+  delle tabelle ACI; il foglio "ACI" della scheda collega ogni voce all'Id
+  della riga in `data/aci-2026.json`, da cui si prende il costo al km.
+  Nessun abbinamento fuzzy. Per i modelli fuori elenco la pagina chiede il
+  costo al km del veicolo di riferimento (fonte `COSTO_KM_MANUALE`, con
+  nota automatica).
+- **Periodo:** dalla data di consegna (o dal 1° gennaio) alla data di
+  restituzione (o al 31 dicembre) dell'anno d'imposta indicato nel titolo
+  della scheda.
+- **Casi non calcolati dal motore:** uso solo aziendale (nessun benefit se
+  documentato, altrimenti da verificare), autocarri, altre categorie e uso
+  solo privato (valore normale: segnalati per il calcolo manuale, con i
+  costi e i km forniti dal cliente).
+- **Dati mancanti:** i dati che determinano regime e valore (modello,
+  date, tipo di assegnazione, accessori, data dell'ordine per le consegne
+  del 2025, CO2 nel regime CO2) bloccano il calcolo del veicolo e sono
+  elencati. Somme addebitate, altri benefit e figli a carico mancanti non
+  lo bloccano: valgono 0 / "No" con avviso esplicito.
+- **Auto elettriche nel regime CO2:** la scheda non chiede le emissioni;
+  si considerano 0 g/km, con avviso.
+- **Esportazione:** file CSV per Excel italiano (separatore ";", virgola
+  decimale, UTF-8 con BOM), con le celle di testo provenienti dal file del
+  cliente neutralizzate contro l'interpretazione come formule.
+
+`test/scheda.test.js` verifica 23 veicoli di prova (tutti i regimi,
+proroga e riassegnazione, salvaguardia, fuori elenco, valore normale, uso
+aziendale, date incoerenti, dati mancanti, date incollate come testo,
+assegnatario ripetuto) e tre importi calcolati a mano.
 
 ## Import dei dati ACI (Fase 2A)
 
@@ -217,7 +259,7 @@ file locale), verificare a mano:
 
 ## Fuori scopo (TODO)
 
-- Import massivo flotte e cruscotto scadenze quinquennio
+- Cruscotto scadenze quinquennio
 - Deducibilità 70% art. 164 TUIR e detrazione IVA
 - Persistenza
 - Regime del valore normale
