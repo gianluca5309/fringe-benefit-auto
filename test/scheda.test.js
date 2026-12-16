@@ -2,16 +2,25 @@
 // Runner Node senza dipendenze: node test/scheda.test.js
 //
 // Legge test/fixtures/scheda-prova.xlsx (scheda vera compilata con dati
-// fittizi: 23 veicoli su due fogli, tutti i regimi e i casi particolari),
-// la passa a leggiScheda/valutaVeicolo e verifica esito, regime e
-// maggiorazioni di ogni veicolo. Per tre veicoli verifica anche gli
-// importi, calcolati a mano.
+// fittizi: 27 veicoli su due fogli, tutti i regimi e i casi particolari,
+// compresi i casi dubbi e una preassegnazione), la passa a
+// leggiScheda/valutaVeicolo e verifica esito, regime e maggiorazioni di
+// ogni veicolo. Per alcuni veicoli verifica anche gli importi, calcolati a
+// mano, e per i casi dubbi entrambe le letture.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { leggiXlsx } from "../js/xlsx-reader.js";
-import { leggiScheda, valutaVeicolo, assegnatariRipetuti, verificaSoglie } from "../js/scheda.js";
+import {
+  leggiScheda,
+  valutaVeicolo,
+  assegnatariRipetuti,
+  verificaSoglie,
+  totaliPerAssegnatario,
+  risultatoUsato,
+  chiaveNome,
+} from "../js/scheda.js";
 
 const qui = dirname(fileURLToPath(import.meta.url));
 const righeAci = JSON.parse(readFileSync(join(qui, "../data/aci-2026.json"), "utf8")).righe;
@@ -41,7 +50,11 @@ const ATTESI = [
   ["Veicoli (2)", "I", "stesso assegnatario", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "ripetuto": true}],
   ["Veicoli (2)", "J", "restituito nel 2025", {"stato": "FUORI_PERIODO"}],
   ["Veicoli (2)", "K", "figli non so e somme mancanti", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "avvisiMin": 1}],
-  ["Veicoli (2)", "L", "date incollate come testo", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "periodo": ["2026-01-20", "2026-12-31"]}]
+  ["Veicoli (2)", "L", "date incollate come testo", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "periodo": ["2026-01-20", "2026-12-31"]}],
+  ["Veicoli (2)", "M", "riassegnazione ante 2020", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["RIASSEGNAZIONE_ANTE_2020"]}],
+  ["Veicoli (2)", "N", "immatricolata 2019 concessa 2021", {"stato": "CALCOLATO", "regime": "B", "m50": true, "m5": false, "dubbio": ["IMMATRICOLATA_ANTE_07_2020"]}],
+  ["Veicoli (2)", "O", "preassegnazione temporanea", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "ripetuto": true, "periodo": ["2026-01-02", "2026-02-28"]}],
+  ["Veicoli (2)", "P", "preassegnazione definitiva", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "ripetuto": true}]
 ];
 
 // Importi calcolati a mano (costo ACI x 15.000 km x coefficiente x maggiorazioni x giorni/365).
@@ -49,6 +62,18 @@ const IMPORTI = {
   "nuova 2026 benzina": { annuo: 4176.0, periodo: 3958.62, mensile: 329.88, giorni: 346, oltre1000: true, oltre2000: true },
   "CO2 2020 +50 +5": { annuo: 8004.15, periodo: 8004.15 },
   "elettrica CO2 senza emissioni": { annuo: 1673.25, periodo: 1673.25, oltre1000: true, oltre2000: false },
+  "preassegnazione temporanea": { annuo: 4176.0, periodo: 663.58, giorni: 58, oltre1000: false, oltre2000: false },
+  "preassegnazione definitiva": { annuo: 669.3, periodo: 561.11, giorni: 306, oltre1000: false, oltre2000: false },
+};
+
+// Casi dubbi: importi del periodo per la lettura prudente e favorevole.
+// Riassegnazione ante 2020 (Giulia diesel 0,6776 €/km, 305 giorni): 30% =
+// 2.547,96; nuovo contratto, per alimentazione 50% +50% = 6.369,90.
+// Immatricolata 2019 (Golf 0,5568 €/km, anno intero): CO2 30% +50% =
+// 3.758,40; per alimentazione 50% +50% = 6.264,00.
+const DUBBI = {
+  "riassegnazione ante 2020": { prudente: 6369.9, favorevole: 2547.96 },
+  "immatricolata 2019 concessa 2021": { prudente: 6264.0, favorevole: 3758.4 },
 };
 
 let ok = 0;
@@ -68,6 +93,7 @@ verifica(scheda.annoImposta === 2026, `anno d'imposta ${scheda.annoImposta}`);
 verifica(scheda.veicoli.length === ATTESI.length, `veicoli letti ${scheda.veicoli.length}, attesi ${ATTESI.length}`);
 
 const ripetuti = assegnatariRipetuti(scheda.veicoli);
+const esiti = [];
 
 for (const [foglio, colonna, nome, atteso] of ATTESI) {
   const i = scheda.veicoli.findIndex((v) => v.foglio === foglio && v.colonna === colonna);
@@ -105,6 +131,17 @@ for (const [foglio, colonna, nome, atteso] of ATTESI) {
     verifica(e2.risultato?.coefficiente === 0.2, `${descr} con costo al km: coefficiente ${e2.risultato?.coefficiente}`);
     verifica(e2.risultato?.fringeBenefitPeriodo === 1901.92, `${descr} con costo al km: periodo ${e2.risultato?.fringeBenefitPeriodo}`);
   }
+  if (atteso.dubbio) {
+    const cd = e.calcolo?.casoDubbio;
+    verifica(cd && cd.codici.join() === atteso.dubbio.join(), `${descr}: caso dubbio ${JSON.stringify(cd?.codici)}`);
+    const atteseD = DUBBI[nome];
+    verifica(risultatoUsato(e, "prudente").fringeBenefitPeriodo === atteseD.prudente, `${descr}: prudente ${risultatoUsato(e, "prudente").fringeBenefitPeriodo}, atteso ${atteseD.prudente}`);
+    verifica(risultatoUsato(e, "favorevole").fringeBenefitPeriodo === atteseD.favorevole, `${descr}: favorevole ${risultatoUsato(e, "favorevole").fringeBenefitPeriodo}, atteso ${atteseD.favorevole}`);
+    verifica(!e.avvisi.some((a) => a.startsWith("Caso dubbio")), `${descr}: avviso di caso dubbio ripetuto tra gli avvisi`);
+  } else if (e.stato === "CALCOLATO") {
+    verifica(!e.calcolo?.casoDubbio, `${descr}: caso dubbio inatteso ${JSON.stringify(e.calcolo?.casoDubbio?.codici)}`);
+  }
+  esiti.push(e);
   const imp = IMPORTI[nome];
   if (imp) {
     verifica(r?.fringeBenefitAnnuoIntero === imp.annuo, `${descr}: annuo ${r?.fringeBenefitAnnuoIntero}, atteso ${imp.annuo}`);
@@ -118,6 +155,18 @@ for (const [foglio, colonna, nome, atteso] of ATTESI) {
     }
   }
 }
+
+// Totali per persona: la preassegnazione (663,58 + 561,11 = 1.224,69) supera
+// 1.000 € sul totale anche se ogni auto da sola non la supera. "Rossi Mario"
+// compare due volte con spazi diversi e va raggruppato.
+const totali = totaliPerAssegnatario(esiti, 2026, "prudente");
+const santoro = totali.get(chiaveNome("Santoro Elisa"));
+verifica(santoro && santoro.calcolati === 2 && santoro.totale === 1224.69, `totale Santoro ${santoro?.totale}`);
+verifica(santoro?.soglie.superaBase === true && santoro?.soglie.superaConFigli === false, "soglie sul totale Santoro");
+const rossi = totali.get(chiaveNome("Rossi Mario"));
+verifica(rossi && rossi.calcolati === 2, `Rossi Mario raggruppato: ${rossi?.calcolati} veicoli`);
+const pellegrini = (scelta) => totaliPerAssegnatario(esiti, 2026, scelta).get(chiaveNome("Pellegrini Ugo")).totale;
+verifica(pellegrini("prudente") === 6264.0 && pellegrini("favorevole") === 3758.4, "totale con lettura prudente/favorevole");
 
 // Soglie esattamente al limite: si superano solo oltre l'importo.
 const limite = verificaSoglie(1000, 2026);

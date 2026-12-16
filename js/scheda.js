@@ -11,7 +11,7 @@
 // costo al km viene quindi dal dataset dell'app, senza abbinamenti a mano.
 
 import { serialeAData } from "./xlsx-reader.js";
-import { computeFringeBenefit } from "./engine.js";
+import { calcolaConCasiDubbi, risultatoScelto } from "./casi-dubbi.js";
 import { SOGLIE_ESENZIONE } from "./config.js";
 
 export const VOCE_NON_PRESENTE = "» Modello non presente nell'elenco";
@@ -510,6 +510,50 @@ export function verificaSoglie(valore, annoImposta) {
   };
 }
 
+// Totali per assegnatario: la soglia di esenzione si verifica sul totale
+// dei benefit della persona, non sul singolo veicolo (es. auto in
+// preassegnazione e auto definitiva). Raggruppa per nome come scritto nel
+// file (maiuscole e spazi ignorati). Per i casi dubbi usa la lettura
+// scelta ("prudente" o "favorevole").
+// Restituisce Map(chiaveNome -> { nome, indici, veicoli, totale,
+//   daCompletare, soglie }), solo per le persone con almeno un veicolo
+// calcolato.
+export function totaliPerAssegnatario(esiti, annoImposta, scelta) {
+  const gruppi = new Map();
+  for (const e of esiti) {
+    const k = chiaveNome(e.veicolo.grezzo.nome);
+    if (!k) continue;
+    if (!gruppi.has(k)) {
+      gruppi.set(k, { nome: testo(e.veicolo.grezzo.nome), indici: [], veicoli: 0, totale: 0, calcolati: 0, daCompletare: 0 });
+    }
+    const g = gruppi.get(k);
+    g.indici.push(e.indice);
+    g.veicoli += 1;
+    if (e.stato === "CALCOLATO") {
+      g.calcolati += 1;
+      g.totale += risultatoUsato(e, scelta).fringeBenefitPeriodo;
+    } else if (["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato)) {
+      g.daCompletare += 1;
+    }
+  }
+  for (const [k, g] of gruppi) {
+    if (g.calcolati === 0) {
+      gruppi.delete(k);
+      continue;
+    }
+    g.totale = Math.round(g.totale * 100) / 100;
+    g.soglie = verificaSoglie(g.totale, annoImposta);
+  }
+  return gruppi;
+}
+
+// Risultato del veicolo da usare in tabella, totali e soglie: per i casi
+// dubbi quello della lettura scelta.
+export function risultatoUsato(esito, scelta) {
+  if (!esito.calcolo) return esito.risultato;
+  return risultatoScelto(esito.calcolo, scelta);
+}
+
 // Avviso per lo stesso assegnatario su più colonne: la soglia di esenzione
 // si verifica sul totale dei benefit della persona, non sul singolo veicolo.
 export function assegnatariRipetuti(veicoli) {
@@ -538,13 +582,14 @@ export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   const avvisi = [...prep.avvisi];
   if (opzioni.ripetuti?.has(chiaveNome(veicolo.grezzo.nome))) {
     avvisi.push(
-      "Lo stesso assegnatario compare su più colonne: la soglia di esenzione va verificata sul totale dei suoi benefit, non sul singolo veicolo."
+      "Lo stesso assegnatario compare su più colonne: le soglie di esenzione sono verificate sul totale dei suoi veicoli (tabella «Dipendenti con più veicoli»)."
     );
   }
   const esito = { indice, veicolo, prep, stato: prep.esito, risultato: null, avvisi, errori: [] };
   if (prep.esito !== "CALCOLABILE") return esito;
 
-  const r = computeFringeBenefit(prep.input);
+  const calcolo = calcolaConCasiDubbi(prep.input);
+  const r = calcolo.risultato;
   if (r.errors.length > 0) {
     if (r.regime === "B" && r.errors.some((e) => e.startsWith("CO2 mancante"))) {
       prep = { ...prep, mancanti: [...prep.mancanti, "co2"] };
@@ -555,8 +600,15 @@ export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   if (r.regime === "B" && prep.dati.co2Assunta) {
     avvisi.push("Auto elettrica nel regime CO2: emissioni considerate pari a 0 g/km.");
   }
-  for (const w of r.warnings) avvisi.push(messaggioLeggibile(w));
-  return { ...esito, stato: "CALCOLATO", risultato: r };
+  // Nei casi dubbi la spiegazione e le letture si mostrano a parte: qui si
+  // tolgono gli avvisi del motore che le ripeterebbero.
+  const codici = calcolo.casoDubbio?.codici ?? [];
+  for (const w of r.warnings) {
+    if (codici.length && w.startsWith("Caso dubbio")) continue;
+    if (codici.includes("RIASSEGNAZIONE_ANTE_2020") && w.startsWith("Regime ante-luglio 2020")) continue;
+    avvisi.push(messaggioLeggibile(w));
+  }
+  return { ...esito, stato: "CALCOLATO", risultato: r, calcolo };
 }
 
 // Rende leggibili i messaggi del motore, che usano i nomi tecnici dei campi.

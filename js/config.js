@@ -35,6 +35,55 @@ export const GIORNI_MASSIMI_PERIODO = 366;
 // engine.js. Non è un parametro normativo, quindi non c'è una costante.
 
 // ─────────────────────────────────────────────────────────────────────────
+// Periodo d'imposta gestito
+// ─────────────────────────────────────────────────────────────────────────
+
+// Le regole del D.Lgs. 148/2026 (maggiorazioni del 50% e del 5%,
+// salvaguardia estesa al 31/12/2025, soppressione del requisito della
+// nuova immatricolazione) decorrono dal periodo d'imposta 2026. Il 2025
+// resta regolato dalle norme allora vigenti (salvaguardia al 30/06/2025,
+// valore normale per i veicoli non di nuova immatricolazione) e non va
+// ricalcolato: il motore lo rifiuta con errore bloccante.
+export const ANNO_IMPOSTA_MINIMO = 2026;
+
+// Anno delle tabelle ACI caricate nell'app (data/aci-2026.json). Le pagine
+// accettano solo periodi di questo anno: per un altro anno servono le
+// tabelle ACI di quell'anno.
+export const ANNO_TABELLE_ACI = 2026;
+
+// ─────────────────────────────────────────────────────────────────────────
+// Casi dubbi — nessuna prassi AdE sul D.Lgs. 148/2026
+// ─────────────────────────────────────────────────────────────────────────
+
+// Ris. AdE 46/E/2020: i "veicoli di nuova immatricolazione" del regime CO2
+// (L. 160/2019) sono quelli immatricolati dal 1° luglio 2020. Per i veicoli
+// immatricolati prima e assegnati dopo, l'Agenzia escludeva il forfait.
+export const IMMATRICOLAZIONE_NUOVA_DAL = "2020-07-01";
+
+// Lettura applicata da computeFringeBenefit quando viene chiamato da solo.
+// Le pagine calcolano sempre tutte le letture (js/casi-dubbi.js) e
+// mostrano entrambi i valori: questi default servono solo a dare al
+// motore un comportamento definito.
+// - riassegnazioneAnte2020: veicolo concesso con contratto stipulato entro
+//   il 30/06/2020 e riassegnato ad altro dipendente. Il D.Lgs. 148/2026
+//   prevede espressamente la continuità alla riassegnazione solo per il
+//   regime transitorio CO2 (art. 1 c. 48-bis L. 207/2024).
+//     "CONTINUITA"      il regime del 30% segue il veicolo;
+//     "NUOVO_CONTRATTO" la riassegnazione è un nuovo contratto: regime
+//                       determinato con le date della riassegnazione.
+// - immatricolateAnte2020: veicolo immatricolato prima del 1/7/2020 che per
+//   le date di concessione ricadrebbe nel regime CO2.
+//     "CO2"             regime CO2, come gli altri veicoli concessi nel
+//                       periodo;
+//     "ALIMENTAZIONE"   regime per alimentazione: il veicolo non è mai
+//                       rientrato nel regime CO2 e dal 2026 il requisito
+//                       della nuova immatricolazione non c'è più.
+export const LETTURE_DEFAULT_CASI_DUBBI = {
+  riassegnazioneAnte2020: "CONTINUITA",
+  immatricolateAnte2020: "CO2",
+};
+
+// ─────────────────────────────────────────────────────────────────────────
 // PASSO 1 — soglie temporali per la selezione del regime
 // ─────────────────────────────────────────────────────────────────────────
 

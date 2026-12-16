@@ -29,6 +29,9 @@ import {
   APPLICA_ACCESSORI_A_REGIME_A,
   APPLICA_FORFAIT_A_CASI_CONFINE,
   SOGLIE_ESENZIONE,
+  ANNO_IMPOSTA_MINIMO,
+  IMMATRICOLAZIONE_NUOVA_DAL,
+  LETTURE_DEFAULT_CASI_DUBBI,
 } from "./config.js";
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -44,6 +47,8 @@ function risolviOpzioni(opzioni) {
     applicaAnzianitaARegimeA: APPLICA_ANZIANITA_A_REGIME_A,
     applicaAccessoriARegimeA: APPLICA_ACCESSORI_A_REGIME_A,
     applicaForfaitACasiConfine: APPLICA_FORFAIT_A_CASI_CONFINE,
+    letturaRiassegnazioneAnte2020: LETTURE_DEFAULT_CASI_DUBBI.riassegnazioneAnte2020,
+    letturaImmatricolateAnte2020: LETTURE_DEFAULT_CASI_DUBBI.immatricolateAnte2020,
     ...(opzioni ?? {}),
   };
 }
@@ -256,6 +261,11 @@ function validateInput(input) {
   }
   if (typeof input.annoImposta !== "number") {
     errors.push("annoImposta mancante o non numerico.");
+  } else if (input.annoImposta < ANNO_IMPOSTA_MINIMO) {
+    errors.push(
+      `Periodo d'imposta ${input.annoImposta} non gestito: il calcolo applica le regole del D.Lgs. 148/2026, ` +
+        `in vigore dal periodo d'imposta ${ANNO_IMPOSTA_MINIMO}. Il ${input.annoImposta} resta regolato dalle norme allora vigenti.`
+    );
   }
   if (!input.dataInizioPeriodo) {
     errors.push("dataInizioPeriodo mancante.");
@@ -411,23 +421,45 @@ function validateInput(input) {
 // Risolve dOrdine/dStipula/dConsegna in base a tipoAtto.
 // - PROROGA: mera estensione temporale senza novazione, determina il
 //   regime con le date di contrattoOriginario. (Circ. 10/E/2025)
-// - RIASSEGNAZIONE: dal D.Lgs. 148/2026 il regime segue il VEICOLO, non
-//   il dipendente. Usa le date di contrattoOriginario. Questa regola
-//   ribalta la prassi precedente (circ. 10/E/2025 diceva l'opposto): qui
-//   si implementa la regola nuova.
+// - RIASSEGNAZIONE: dal D.Lgs. 148/2026 il regime transitorio CO2 segue il
+//   VEICOLO, non il dipendente (art. 1 c. 48-bis L. 207/2024): si usano le
+//   date di contrattoOriginario. Questa regola ribalta la prassi
+//   precedente (circ. 10/E/2025 diceva l'opposto).
+//   CASO DUBBIO: se il contratto originario è stato stipulato entro il
+//   30/06/2020 (regime "ante 2020"), la norma non dice se anche quel regime
+//   segua il veicolo. Con letturaRiassegnazioneAnte2020 = "NUOVO_CONTRATTO"
+//   la riassegnazione è trattata come nuovo contratto e si usano le sue
+//   date; l'ordine resta quello del veicolo.
 // - Altrimenti: usa le date del contratto in esame.
-function resolveContractDates(input) {
+function resolveContractDates(input, flags) {
   if (input.tipoAtto === "PROROGA" || input.tipoAtto === "RIASSEGNAZIONE") {
+    const orig = input.contrattoOriginario;
+    const riassegnazioneAnte2020 =
+      input.tipoAtto === "RIASSEGNAZIONE" &&
+      orig.dataStipulaContratto <= REGIME_A_STIPULA_LIMITE;
+    if (riassegnazioneAnte2020 && flags.letturaRiassegnazioneAnte2020 === "NUOVO_CONTRATTO") {
+      return {
+        dOrdine: input.dataOrdineDatore ?? orig.dataOrdineDatore ?? null,
+        dStipula: input.dataStipulaContratto,
+        dConsegna: input.dataConsegnaAlDipendente,
+        riassegnazioneAnte2020,
+        nuovoContratto: true,
+      };
+    }
     return {
-      dOrdine: input.contrattoOriginario.dataOrdineDatore ?? null,
-      dStipula: input.contrattoOriginario.dataStipulaContratto,
-      dConsegna: input.contrattoOriginario.dataConsegnaAlDipendente,
+      dOrdine: orig.dataOrdineDatore ?? null,
+      dStipula: orig.dataStipulaContratto,
+      dConsegna: orig.dataConsegnaAlDipendente,
+      riassegnazioneAnte2020,
+      nuovoContratto: false,
     };
   }
   return {
     dOrdine: input.dataOrdineDatore ?? null,
     dStipula: input.dataStipulaContratto,
     dConsegna: input.dataConsegnaAlDipendente,
+    riassegnazioneAnte2020: false,
+    nuovoContratto: false,
   };
 }
 
@@ -436,6 +468,9 @@ export function resolveRegime(input, opzioni) {
   const flags = risolviOpzioni(opzioni);
   const warnings = [];
   const errors = [];
+  // Casi dubbi rilevati per questo input con la lettura applicata:
+  // "RIASSEGNAZIONE_ANTE_2020" | "IMMATRICOLATA_ANTE_07_2020".
+  const casiDubbi = [];
 
   // PASSO 0 — uso esclusivamente aziendale.
   if (input.usoEsclusivamenteAziendale === true) {
@@ -448,18 +483,35 @@ export function resolveRegime(input, opzioni) {
       dOrdine: null,
       dStipula: null,
       dConsegna: null,
+      casiDubbi,
       warnings,
       errors,
     };
   }
 
-  const { dOrdine, dStipula, dConsegna } = resolveContractDates(input);
+  const { dOrdine, dStipula, dConsegna, riassegnazioneAnte2020, nuovoContratto } =
+    resolveContractDates(input, flags);
   const origineDate =
     input.tipoAtto === "PROROGA"
       ? " (date del contratto originario, ai sensi della Circ. 10/E/2025: la proroga è mera estensione temporale senza novazione)"
       : input.tipoAtto === "RIASSEGNAZIONE"
-        ? " (date del contratto originario: dal D.Lgs. 148/2026 il regime segue il veicolo, non il dipendente)"
+        ? nuovoContratto
+          ? " (date della riassegnazione, considerata nuovo contratto: lettura alternativa per i contratti stipulati entro il 30/06/2020)"
+          : riassegnazioneAnte2020
+            ? " (date del contratto originario: lettura secondo cui anche il regime ante 2020 segue il veicolo)"
+            : " (date del contratto originario: dal D.Lgs. 148/2026 il regime segue il veicolo, non il dipendente)"
         : "";
+
+  if (riassegnazioneAnte2020) {
+    casiDubbi.push("RIASSEGNAZIONE_ANTE_2020");
+    warnings.push(
+      "Caso dubbio: veicolo concesso con contratto stipulato entro il 30/06/2020 e riassegnato ad altro " +
+        "dipendente. Il D.Lgs. 148/2026 prevede la continuità alla riassegnazione solo per il regime CO2. " +
+        (nuovoContratto
+          ? "Lettura applicata: la riassegnazione è un nuovo contratto."
+          : "Lettura applicata: il regime del 30% segue il veicolo.")
+    );
+  }
 
   // REGIME_A — "ante 2020".
   if (dStipula <= REGIME_A_STIPULA_LIMITE) {
@@ -476,49 +528,75 @@ export function resolveRegime(input, opzioni) {
       dOrdine,
       dStipula,
       dConsegna,
+      casiDubbi,
       warnings,
       errors,
     };
   }
 
-  // REGIME_B — finestra "storica" (consegna tra 01/07/2020 e 31/12/2024).
-  if (
-    dConsegna >= REGIME_B_CONSEGNA_INIZIO &&
-    dConsegna <= REGIME_B_CONSEGNA_FINE_STORICO
-  ) {
-    return {
-      regime: "B",
-      motivazioneRegime:
-        `Veicolo consegnato il ${dConsegna}${origineDate}, tra il ` +
-        `01/07/2020 e il 31/12/2024: si applica il regime "CO2" (art. 51 ` +
-        `c.4 lett. a) TUIR, testo vigente al 31/12/2024, L. 160/2019).`,
-      dOrdine,
-      dStipula,
-      dConsegna,
-      warnings,
-      errors,
-    };
-  }
-
-  // REGIME_B — salvaguardia (ordine <= 31/12/2024, consegna nel 2025,
-  // termine esteso al 31/12/2025 dal D.Lgs. 148/2026).
-  if (
+  // REGIME_B — finestra "storica" (consegna tra 01/07/2020 e 31/12/2024)
+  // oppure salvaguardia (ordine <= 31/12/2024, consegna nel 2025, termine
+  // esteso al 31/12/2025 dal D.Lgs. 148/2026).
+  const finestraStorica =
+    dConsegna >= REGIME_B_CONSEGNA_INIZIO && dConsegna <= REGIME_B_CONSEGNA_FINE_STORICO;
+  const salvaguardia =
+    !finestraStorica &&
     dOrdine !== null &&
     dOrdine <= REGIME_B_SALVAGUARDIA_ORDINE_LIMITE &&
     dConsegna >= REGIME_B_SALVAGUARDIA_CONSEGNA_INIZIO &&
-    dConsegna <= REGIME_B_SALVAGUARDIA_CONSEGNA_FINE
-  ) {
-    return {
-      regime: "B",
-      motivazioneRegime:
-        `Ordine al fornitore entro il 31/12/2024 (${dOrdine})${origineDate} ` +
+    dConsegna <= REGIME_B_SALVAGUARDIA_CONSEGNA_FINE;
+
+  if (finestraStorica || salvaguardia) {
+    const motivazioneCo2 = finestraStorica
+      ? `Veicolo consegnato il ${dConsegna}${origineDate}, tra il ` +
+        `01/07/2020 e il 31/12/2024: si applica il regime "CO2" (art. 51 ` +
+        `c.4 lett. a) TUIR, testo vigente al 31/12/2024, L. 160/2019).`
+      : `Ordine al fornitore entro il 31/12/2024 (${dOrdine})${origineDate} ` +
         `e consegna entro il 31/12/2025 (${dConsegna}): salvaguardia del ` +
         `regime "CO2" (art. 1 c. 48-bis L. 207/2024, come sostituito ` +
         `dall'art. 2 c. 2 D.Lgs. 148/2026, che estende il termine di ` +
-        `consegna dal 30/06/2025 al 31/12/2025).`,
+        `consegna dal 30/06/2025 al 31/12/2025).`;
+
+    // CASO DUBBIO: veicolo immatricolato prima del 1/7/2020. Il regime CO2
+    // della L. 160/2019 riguardava i soli veicoli di nuova immatricolazione
+    // (ris. 46/E/2020: immatricolati dal 1/7/2020).
+    const immatricolatoPrima =
+      input.dataPrimaImmatricolazione && input.dataPrimaImmatricolazione < IMMATRICOLAZIONE_NUOVA_DAL;
+    if (immatricolatoPrima) {
+      casiDubbi.push("IMMATRICOLATA_ANTE_07_2020");
+      const perAlimentazione = flags.letturaImmatricolateAnte2020 === "ALIMENTAZIONE";
+      warnings.push(
+        `Caso dubbio: veicolo immatricolato il ${input.dataPrimaImmatricolazione}, prima del 01/07/2020, ` +
+          "e concesso in uso promiscuo dopo tale data. Nessuna prassi AdE sul D.Lgs. 148/2026. " +
+          (perAlimentazione
+            ? "Lettura applicata: regime per alimentazione."
+            : "Lettura applicata: regime CO2.")
+      );
+      if (perAlimentazione) {
+        return {
+          regime: "C",
+          motivazioneRegime:
+            `${motivazioneCo2} Il veicolo è però immatricolato prima del 01/07/2020 e non è mai ` +
+            `rientrato nel regime CO2, riservato ai veicoli di nuova immatricolazione (ris. ` +
+            `46/E/2020): lettura alternativa, si applica il regime "alimentazione" (art. 51 c.4 ` +
+            `lett. a) TUIR come modificato dal D.Lgs. 148/2026, senza più il requisito della ` +
+            `nuova immatricolazione).`,
+          dOrdine,
+          dStipula,
+          dConsegna,
+          casiDubbi,
+          warnings,
+          errors,
+        };
+      }
+    }
+    return {
+      regime: "B",
+      motivazioneRegime: motivazioneCo2,
       dOrdine,
       dStipula,
       dConsegna,
+      casiDubbi,
       warnings,
       errors,
     };
@@ -564,6 +642,7 @@ export function resolveRegime(input, opzioni) {
     dOrdine,
     dStipula,
     dConsegna,
+    casiDubbi,
     warnings,
     errors,
   };
@@ -597,6 +676,8 @@ function emptyResult(overrides, warnings, errors) {
     superaSoglia: null,
     imponibileDopoSoglia: null,
     qualifica: null,
+    casiDubbi: [],
+    letturaApplicata: null,
     warnings,
     errors,
     ...overrides,
@@ -618,6 +699,14 @@ export function computeFringeBenefit(input, opzioni) {
   const regimeResult = resolveRegime(input, flags);
   const warnings = [...validazioneInput.warnings, ...regimeResult.warnings];
   const errors = [...regimeResult.errors];
+  // Casi dubbi e lettura applicata, riportati in ogni risultato.
+  const dubbi = {
+    casiDubbi: regimeResult.casiDubbi,
+    letturaApplicata: {
+      riassegnazioneAnte2020: flags.letturaRiassegnazioneAnte2020,
+      immatricolateAnte2020: flags.letturaImmatricolateAnte2020,
+    },
+  };
 
   const fonteValoreBase = input.fonteValoreBase;
   const notaFonteValore = input.notaFonteValore ?? null;
@@ -642,6 +731,7 @@ export function computeFringeBenefit(input, opzioni) {
         motivazioneRegime: regimeResult.motivazioneRegime,
         fonteValoreBase,
         notaFonteValore,
+        ...dubbi,
       },
       warnings,
       errors
@@ -694,6 +784,7 @@ export function computeFringeBenefit(input, opzioni) {
         superaSoglia,
         imponibileDopoSoglia: round2(imponibileDopoSoglia),
         qualifica: input.qualifica,
+        ...dubbi,
       },
       warnings,
       errors
@@ -723,6 +814,7 @@ export function computeFringeBenefit(input, opzioni) {
           motivazioneRegime: regimeResult.motivazioneRegime,
           fonteValoreBase,
           notaFonteValore,
+          ...dubbi,
         },
         warnings,
         errors
@@ -776,7 +868,13 @@ export function computeFringeBenefit(input, opzioni) {
   // PASSO 4 — maggiorazione 50% per anzianità.
   const annoImmatricolazione = annoDi(input.dataPrimaImmatricolazione);
   const annoSoglia = annoImmatricolazione + ANNI_SOGLIA_ANZIANITA;
-  const annoDecorrenzaMaggiorazione50 = `${annoSoglia + 1}-01-01`;
+  // La maggiorazione esiste dal periodo d'imposta 2026 (D.Lgs. 148/2026):
+  // per i veicoli che avevano già superato i cinque anni la decorrenza è
+  // comunque il 01/01/2026.
+  const decorrenzaSoglia = `${annoSoglia + 1}-01-01`;
+  const decorrenzaNorma = `${ANNO_IMPOSTA_MINIMO}-01-01`;
+  const annoDecorrenzaMaggiorazione50 =
+    decorrenzaSoglia > decorrenzaNorma ? decorrenzaSoglia : decorrenzaNorma;
   let maggiorazione50Applicata = false;
   const applicaAnzianitaARegime =
     regimeResult.regime !== "A" || flags.applicaAnzianitaARegimeA;
@@ -911,6 +1009,7 @@ export function computeFringeBenefit(input, opzioni) {
     superaSoglia,
     imponibileDopoSoglia: round2(imponibileDopoSoglia),
     qualifica: input.qualifica,
+    ...dubbi,
     warnings,
     errors,
   };

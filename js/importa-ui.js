@@ -14,11 +14,20 @@ import {
   NOMI_CAMPI,
   VOCE_NON_PRESENTE,
   verificaSoglie,
+  totaliPerAssegnatario,
+  risultatoUsato,
+  chiaveNome,
 } from "./scheda.js";
+import { ANNO_TABELLE_ACI } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 
-let stato = null; // { nomeFile, scheda, righeAciPerId, ripetuti, costiManuali: Map, esiti: [] }
+let stato = null; // { nomeFile, scheda, righeAciPerId, ripetuti, costiManuali: Map, esiti: [], totali: Map }
+
+// Valore da usare nei casi dubbi per totali, soglie ed esportazione:
+// "prudente" (importo più alto, default) o "favorevole". Resta valido anche
+// caricando un'altra scheda.
+let scelta = "prudente";
 
 // ── Formattazione ───────────────────────────────────────────────────────
 
@@ -66,6 +75,27 @@ function etichettaRegime(r) {
   return `Per alimentazione · ${percento(r.coefficiente)}`;
 }
 
+function maggiorazioni(r) {
+  const m = [r.maggiorazione50Applicata ? "+50%" : "", r.maggiorazione5Applicata ? "+5%" : ""].filter(Boolean);
+  return m.length ? m.join(" e ") : "nessuna";
+}
+
+// ── Casi dubbi e totali per persona ─────────────────────────────────────
+
+function usato(e) {
+  return risultatoUsato(e, scelta);
+}
+
+function casoDubbio(e) {
+  return e.stato === "CALCOLATO" ? e.calcolo?.casoDubbio ?? null : null;
+}
+
+// Totale della persona, solo se ha più di un veicolo con benefit nel 2026.
+function totalePersona(e) {
+  const g = stato.totali.get(chiaveNome(e.veicolo.grezzo.nome));
+  return g && g.calcolati + g.daCompletare > 1 ? g : null;
+}
+
 // ── Calcolo di tutti i veicoli ──────────────────────────────────────────
 
 function calcolaVeicolo(veicolo, indice) {
@@ -85,11 +115,14 @@ function calcolaTutto() {
 function badgeEsito(e) {
   switch (e.stato) {
     case "CALCOLATO": {
-      const r = e.risultato;
+      const r = usato(e);
       const extra = [
         r.maggiorazione50Applicata ? '<span class="badge attiva">+50% anzianità</span>' : "",
         r.maggiorazione5Applicata ? '<span class="badge attiva">+5% accessori</span>' : "",
       ].join(" ");
+      if (casoDubbio(e)) {
+        return `<span class="esito dubbio">Caso dubbio</span><div class="nota-soglia">nei totali: lettura ${scelta}</div> ${extra}`;
+      }
       return `<span class="esito ok">${esc(etichettaRegime(r))}</span> ${extra}`;
     }
     case "INCOMPLETO":
@@ -114,7 +147,7 @@ function badgeEsito(e) {
 
 function soglieVeicolo(e) {
   return e.stato === "CALCOLATO"
-    ? verificaSoglie(e.risultato.fringeBenefitPeriodo, stato.scheda.annoImposta)
+    ? verificaSoglie(usato(e).fringeBenefitPeriodo, stato.scheda.annoImposta)
     : null;
 }
 
@@ -124,10 +157,32 @@ function badgeSoglia(importo, supera) {
     : `<span class="esito neutro">Non supera ${migliaia(importo)} €</span>`;
 }
 
+// Soglie del veicolo, oppure del totale della persona se ha più veicoli.
 function cellaSoglia(e) {
-  const s = soglieVeicolo(e);
-  if (!s) return "—";
-  return `${badgeSoglia(s.base, s.superaBase)}<br>${badgeSoglia(s.conFigli, s.superaConFigli)}`;
+  if (e.stato !== "CALCOLATO") return "—";
+  const g = totalePersona(e);
+  const s = g ? g.soglie : soglieVeicolo(e);
+  const nota = g
+    ? `<div class="nota-soglia">sul totale della persona: ${euro(g.totale)} (${g.calcolati + g.daCompletare} veicoli${g.daCompletare ? `, ${g.daCompletare} da completare` : ""})</div>`
+    : "";
+  return `${badgeSoglia(s.base, s.superaBase)}<br>${badgeSoglia(s.conFigli, s.superaConFigli)}${nota}`;
+}
+
+// Importo di una colonna (annuo, periodo, mensile): nei casi dubbi i due
+// valori, prudente e favorevole, con in evidenza quello usato nei totali.
+function cellaValore(e, campo, forte = false) {
+  if (e.stato !== "CALCOLATO") return "—";
+  const cd = casoDubbio(e);
+  if (!cd || !cd.prudente || cd.prudente === cd.favorevole) {
+    const v = euro(usato(e)[campo]);
+    const altra = cd && !cd.completo && campo === "fringeBenefitPeriodo"
+      ? '<div class="nota-soglia">altra lettura non calcolabile</div>'
+      : "";
+    return (forte ? `<strong>${v}</strong>` : v) + altra;
+  }
+  const riga = (lettura, nome) =>
+    `<div class="val-lettura${nome === scelta ? " scelta" : ""}">${euro(lettura.risultato[campo])}<span class="lettura">${nome}</span></div>`;
+  return riga(cd.prudente, "prudente") + riga(cd.favorevole, "favorevole");
 }
 
 // Descrizione del veicolo: voce ACI scelta, oppure la descrizione libera
@@ -154,14 +209,58 @@ function rigaTabella(e) {
       <td>${esc(modello)}</td>
       <td>${badgeEsito(e)}</td>
       <td>${periodo}</td>
-      <td class="num">${r ? euro(r.fringeBenefitAnnuoIntero) : "—"}</td>
-      <td class="num"><strong>${r ? euro(r.fringeBenefitPeriodo) : "—"}</strong></td>
-      <td class="num">${r ? euro(r.fringeBenefitMensilePeriodo) : "—"}</td>
+      <td class="num">${cellaValore(e, "fringeBenefitAnnuoIntero")}</td>
+      <td class="num">${cellaValore(e, "fringeBenefitPeriodo", true)}</td>
+      <td class="num">${cellaValore(e, "fringeBenefitMensilePeriodo")}</td>
       <td class="soglie">${cellaSoglia(e)}</td>
       <td><button type="button" class="link btn-dettaglio" data-indice="${e.indice}" aria-expanded="false">Dettaglio${nAvvisi ? ` (${nAvvisi} avvis${nAvvisi === 1 ? "o" : "i"})` : ""}</button></td>
-    </tr>
+    </tr>${rigaDubbio(e)}
     <tr class="riga-dettaglio" id="dettaglio-${e.indice}" hidden>
       <td colspan="11">${dettaglio(e)}</td>
+    </tr>`;
+}
+
+// Riga sempre visibile sotto un caso dubbio: le letture con i rispettivi
+// importi e la spiegazione del perché la norma non è chiara.
+function rigaDubbio(e) {
+  const cd = casoDubbio(e);
+  if (!cd) return "";
+  const rUsato = usato(e);
+  const righe = cd.letture.map((l) => {
+    if (!l.calcolabile) {
+      return `<tr><td>${esc(l.etichetta)}</td><td colspan="5">Non calcolabile: ${esc(l.motivo)}</td></tr>`;
+    }
+    const r = l.risultato;
+    const ruolo =
+      cd.prudente === cd.favorevole ? "" : l === cd.prudente ? "prudente" : l === cd.favorevole ? "favorevole" : "";
+    return `<tr class="${r === rUsato ? "scelta" : ""}">
+      <td>${esc(l.etichetta)}${ruolo ? ` <span class="esito dubbio">${ruolo}</span>` : ""}</td>
+      <td>${esc(etichettaRegime(r))}</td>
+      <td>${maggiorazioni(r)}</td>
+      <td class="num">${euro(r.fringeBenefitAnnuoIntero)}</td>
+      <td class="num">${euro(r.fringeBenefitPeriodo)}</td>
+      <td class="num">${euro(r.fringeBenefitMensilePeriodo)}</td>
+    </tr>`;
+  });
+  const piuCasi = cd.spiegazioni.length > 1;
+  const titolo = piuCasi ? "due punti della norma non chiariti" : cd.spiegazioni[0].titolo;
+  const spiegazioni = cd.spiegazioni
+    .map(
+      (sp) => `<p class="motivazione"><strong>Perché è un caso dubbio${piuCasi ? ` · ${esc(sp.titolo)}` : ""}</strong></p>
+      <ul>${sp.perche.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`
+    )
+    .join("");
+  return `
+    <tr class="riga-dubbio">
+      <td colspan="11"><div class="contenuto-dubbio">
+        <h4>Caso dubbio: ${esc(titolo)}</h4>
+        <table class="letture">
+          <thead><tr><th>Lettura</th><th>Regime</th><th>Maggiorazioni</th><th>Annuo</th><th>Periodo 2026</th><th>Mensile</th></tr></thead>
+          <tbody>${righe.join("")}</tbody>
+        </table>
+        <p class="motivazione">Nei totali, nelle soglie e nel file scaricato è usata la lettura <strong>${scelta}</strong> (impostazione sopra la tabella).</p>
+        ${spiegazioni}
+      </div></td>
     </tr>`;
 }
 
@@ -222,8 +321,12 @@ function dettaglio(e) {
   }
 
   if (e.stato === "CALCOLATO") {
-    const r = e.risultato;
-    parti.push(`<div class="griglia-dettaglio">
+    const r = usato(e);
+    const cd = casoDubbio(e);
+    const lettura = cd?.letture.find((l) => l.risultato === r);
+    const g = totalePersona(e);
+    const sg = g ? g.soglie : soglieVeicolo(e);
+    parti.push(`${lettura ? `<p class="motivazione"><strong>Calcolo della lettura ${scelta}:</strong> ${esc(lettura.etichetta)}.</p>` : ""}<div class="griglia-dettaglio">
       ${voce("Valore base", e.prep.fuoriElenco ? `Costo al km manuale: ${fmtNum4.format(d.costoKm)} €/km` : `Tabelle ACI: ${fmtNum4.format(d.costoKm)} €/km`)}
       ${voce("Alimentazione", esc(NOMI_ALIMENTAZIONE[d.alimentazione] ?? d.alimentazione))}
       ${voce("Prima immatricolazione", dataIt(d.immatricolazione))}
@@ -240,9 +343,9 @@ function dettaglio(e) {
         .map((b) => `<tr><td>${b.passo}</td><td>${esc(b.descrizione)}</td><td>${esc(b.operazione)}</td><td class="valore">${euro(b.valoreDopo)}</td></tr>`)
         .join("")}</tbody>
     </table>
-    <p class="motivazione"><strong>Soglie di esenzione</strong> (valore del periodo ${euro(r.fringeBenefitPeriodo)}):
-      ${soglieVeicolo(e).superaBase ? "supera" : "non supera"} ${migliaia(soglieVeicolo(e).base)} € ·
-      ${soglieVeicolo(e).superaConFigli ? "supera" : "non supera"} ${migliaia(soglieVeicolo(e).conFigli)} €.
+    <p class="motivazione"><strong>Soglie di esenzione</strong> (${g ? `totale della persona ${euro(g.totale)}` : `valore del periodo ${euro(r.fringeBenefitPeriodo)}`}):
+      ${sg.superaBase ? "supera" : "non supera"} ${migliaia(sg.base)} € ·
+      ${sg.superaConFigli ? "supera" : "non supera"} ${migliaia(sg.conFigli)} €.
       La soglia si verifica sul totale dei benefit dell'anno del dipendente, compresi quelli del cedolino.</p>`);
   }
 
@@ -255,20 +358,58 @@ function dettaglio(e) {
 function renderRiepilogo() {
   const esiti = stato.esiti;
   const calcolati = esiti.filter((e) => e.stato === "CALCOLATO");
+  const dubbi = calcolati.filter((e) => casoDubbio(e));
   const daVedere = esiti.filter((e) =>
     ["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato) ||
     (e.stato === "SOLO_AZIENDALE" && e.prep.dati.usoDocumentato !== "Sì")
   );
-  const totale = calcolati.reduce((s, e) => s + e.risultato.fringeBenefitPeriodo, 0);
+  const totale = calcolati.reduce((s, e) => s + usato(e).fringeBenefitPeriodo, 0);
   $("riepilogo").innerHTML = [
     voce("Veicoli nella scheda", String(esiti.length)),
     voce("Calcolati", String(calcolati.length)),
     voce("Da completare o verificare", String(daVedere.length)),
+    ...(dubbi.length ? [voce("Casi dubbi", `${dubbi.length} · nei totali lettura ${scelta}`)] : []),
     voce(`Totale fringe benefit ${stato.scheda.annoImposta} (veicoli calcolati)`, euro(Math.round(totale * 100) / 100)),
   ].join("");
+
+  const box = $("scelta-casi-dubbi");
+  box.hidden = dubbi.length === 0;
+  if (dubbi.length) {
+    $("testo-casi-dubbi").textContent =
+      `${dubbi.length === 1 ? "Un veicolo ricade" : `${dubbi.length} veicoli ricadono`} in un caso che la norma non chiarisce: ` +
+      "sotto ciascuno trovi entrambi i valori e il perché del dubbio. Il valore scelto qui entra nei totali, " +
+      "nelle soglie e nel file scaricato.";
+    for (const radio of box.querySelectorAll('input[name="scelta-dubbi"]')) radio.checked = radio.value === scelta;
+  }
+}
+
+function renderTotaliPersona() {
+  const gruppi = [...stato.totali.values()].filter((g) => g.calcolati + g.daCompletare > 1);
+  $("sezione-totali-persona").hidden = gruppi.length === 0;
+  $("tabella-totali-persona").querySelector("tbody").innerHTML = gruppi
+    .map((g) => {
+      const targhe = g.indici
+        .map((i) => stato.esiti[i])
+        .filter((e) => e.stato === "CALCOLATO" || ["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato))
+        .map((e) => `<span class="mono">${esc(e.prep.dati.targa)}</span>${e.stato === "CALCOLATO" ? ` ${euro(usato(e).fringeBenefitPeriodo)}` : " da completare"}`)
+        .join("<br>");
+      const note = [
+        g.daCompletare ? `Totale parziale: ${g.daCompletare} veicol${g.daCompletare === 1 ? "o" : "i"} da completare.` : "",
+        g.indici.some((i) => casoDubbio(stato.esiti[i])) ? `Contiene un caso dubbio: usata la lettura ${scelta}.` : "",
+      ].filter(Boolean).join(" ");
+      return `<tr>
+        <td>${esc(g.nome)}</td>
+        <td>${targhe}</td>
+        <td class="num"><strong>${euro(g.totale)}</strong></td>
+        <td class="soglie">${badgeSoglia(g.soglie.base, g.soglie.superaBase)}<br>${badgeSoglia(g.soglie.conFigli, g.soglie.superaConFigli)}</td>
+        <td>${esc(note) || "—"}</td>
+      </tr>`;
+    })
+    .join("");
 }
 
 function render() {
+  stato.totali = totaliPerAssegnatario(stato.esiti, stato.scheda.annoImposta, scelta);
   $("titolo-risultati").textContent = `Risultati — ${stato.nomeFile}`;
   renderRiepilogo();
   const generali = stato.scheda.errori.map((x) => `<div class="riquadro errore">${esc(x)}</div>`);
@@ -276,6 +417,7 @@ function render() {
   $("tabella-veicoli").querySelector("tbody").innerHTML = stato.esiti.length
     ? stato.esiti.map(rigaTabella).join("")
     : '<tr><td colspan="11" class="aiuto">Nessun veicolo compilato: nella scheda non c\'è nessuna colonna con la targa.</td></tr>';
+  renderTotaliPersona();
   $("sezione-risultati").hidden = false;
 }
 
@@ -294,6 +436,13 @@ async function caricaFile(file) {
     const scheda = leggiScheda(cartella);
     if (scheda.veicoli.length === 0 && scheda.errori.length > 0) {
       mostraErrore(scheda.errori.join(" "));
+      return;
+    }
+    if (scheda.annoImposta !== ANNO_TABELLE_ACI) {
+      mostraErrore(
+        `La scheda è per l'anno ${scheda.annoImposta}: il sito contiene le tabelle ACI e le regole del ${ANNO_TABELLE_ACI}, ` +
+          "quindi non può calcolarla."
+      );
       return;
     }
     stato = {
@@ -347,18 +496,29 @@ function esportaCsv() {
     "Esito", "Regime", "Coefficiente", "Maggiorazione 50%", "Maggiorazione 5%",
     "Valore annuo intero (EUR)", "Dal", "Al", "Giorni", "Mesi",
     "Somme addebitate (EUR)", "Valore periodo (EUR)", "Mensile (EUR)",
-    "Supera 1.000 EUR", "Supera 2.000 EUR", "Figli a carico (scheda)", "Note",
+    "Caso dubbio", "Lettura usata", "Valore periodo lettura prudente (EUR)",
+    "Valore periodo lettura favorevole (EUR)", "Letture possibili",
+    "Totale assegnatario (EUR)", "Supera 1.000 EUR", "Supera 2.000 EUR",
+    "Figli a carico (scheda)", "Note",
   ];
   const righe = stato.esiti.map((e) => {
     const d = e.prep.dati;
-    const r = e.risultato;
-    const sg = soglieVeicolo(e);
+    const r = e.stato === "CALCOLATO" ? usato(e) : null;
+    const cd = casoDubbio(e);
+    const g = r ? totalePersona(e) : null;
+    const sg = g ? g.soglie : soglieVeicolo(e);
+    const letture = cd
+      ? cd.letture
+          .map((l) => `${l.etichetta}: ${l.calcolabile ? `${numCsv(l.risultato.fringeBenefitPeriodo)} EUR` : "non calcolabile"}`)
+          .join(" | ")
+      : "";
     const note = [
       ...e.prep.mancanti.filter((k) => k !== "costoKmManuale").map((k) => `Mancante: ${NOMI_CAMPI[k] ?? k}`),
       ...(e.prep.mancanti.includes("costoKmManuale") ? ["Modello fuori elenco ACI: inserire il costo al km"] : []),
       ...(e.prep.nonValidi ?? []).map((k) => `Non valido: ${NOMI_CAMPI[k] ?? k}`),
       ...e.errori,
       ...e.avvisi,
+      ...(cd ? cd.spiegazioni.map((sp) => `Caso dubbio: ${sp.titolo}`) : []),
     ].join(" | ");
     return [
       testoCsv(e.veicolo.foglio), testoCsv(e.veicolo.titolo), testoCsv(d.targa), testoCsv(d.nome),
@@ -366,7 +526,7 @@ function esportaCsv() {
       testoCsv(d.modello === VOCE_NON_PRESENTE ? d.modelloLibero : d.modello),
       numCsv(d.costoKm, 4), testoCsv(NOMI_ALIMENTAZIONE[d.alimentazione] ?? ""),
       d.immatricolazione ? dataIt(d.immatricolazione) : "", testoCsv(d.tipoAssegnazione),
-      testoCsv(etichettaEsitoTesto(e)),
+      testoCsv(cd ? "Calcolato · caso dubbio" : etichettaEsitoTesto(e)),
       r ? testoCsv(etichettaRegime(r).split(" · ")[0]) : "", r ? numCsv(r.coefficiente * 100, 2) + "%" : "",
       r ? (r.maggiorazione50Applicata ? "Sì" : "No") : "", r ? (r.maggiorazione5Applicata ? "Sì" : "No") : "",
       r ? numCsv(r.fringeBenefitAnnuoIntero) : "",
@@ -374,12 +534,17 @@ function esportaCsv() {
       r ? String(r.giorni) : "", r ? String(r.mesiCompetenza) : "",
       numCsv(d.sommeAddebitate), r ? numCsv(r.fringeBenefitPeriodo) : "",
       r ? numCsv(r.fringeBenefitMensilePeriodo) : "",
+      cd ? "Sì" : r ? "No" : "", cd ? scelta : "",
+      cd?.prudente ? numCsv(cd.prudente.risultato.fringeBenefitPeriodo) : "",
+      cd?.favorevole ? numCsv(cd.favorevole.risultato.fringeBenefitPeriodo) : "",
+      testoCsv(letture),
+      g ? numCsv(g.totale) : "",
       sg ? (sg.superaBase ? "Sì" : "No") : "", sg ? (sg.superaConFigli ? "Sì" : "No") : "",
       testoCsv(d.figli ?? ""),
       testoCsv(note),
     ].join(";");
   });
-  const csv = "﻿" + [intest.join(";"), ...righe].join("\r\n");
+  const csv = "\ufeff" + [intest.join(";"), ...righe].join("\r\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -411,6 +576,13 @@ function init() {
     input.click();
   });
   $("btn-esporta").addEventListener("click", () => stato && esportaCsv());
+  for (const radio of document.querySelectorAll('input[name="scelta-dubbi"]')) {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      scelta = radio.value === "favorevole" ? "favorevole" : "prudente";
+      if (stato) render();
+    });
+  }
 
   $("tabella-veicoli").addEventListener("click", (ev) => {
     const btnDett = ev.target.closest(".btn-dettaglio");

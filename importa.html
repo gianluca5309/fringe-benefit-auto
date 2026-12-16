@@ -37,6 +37,14 @@
     <h2 id="titolo-risultati">Risultati</h2>
     <div class="griglia-dettaglio" id="riepilogo"></div>
     <div id="avvisi-generali"></div>
+    <div class="riquadro dubbio" id="scelta-casi-dubbi" hidden>
+      <h4>Casi dubbi: quale valore usare</h4>
+      <p id="testo-casi-dubbi"></p>
+      <div role="radiogroup" aria-label="Valore da usare nei casi dubbi">
+        <label><input type="radio" name="scelta-dubbi" value="prudente" checked /> Lettura prudente (importo più alto)</label>
+        <label><input type="radio" name="scelta-dubbi" value="favorevole" /> Lettura favorevole (importo più basso)</label>
+      </div>
+    </div>
     <div class="tabella-scorrevole">
       <table class="riepilogo-veicoli" id="tabella-veicoli">
         <thead>
@@ -56,6 +64,30 @@
         </thead>
         <tbody></tbody>
       </table>
+    </div>
+    <div id="sezione-totali-persona" hidden>
+      <h3>Dipendenti con più veicoli nel 2026</h3>
+      <p class="aiuto">
+        La soglia di esenzione si verifica sul totale dei benefit della
+        persona (per esempio auto in preassegnazione più auto definitiva).
+        Le righe sono abbinate in base al nome scritto nella scheda. Gli
+        altri benefit del cedolino (buoni, rimborsi utenze) non sono nella
+        scheda: vanno aggiunti al totale.
+      </p>
+      <div class="tabella-scorrevole">
+        <table class="riepilogo-veicoli" id="tabella-totali-persona">
+          <thead>
+            <tr>
+              <th>Assegnatario</th>
+              <th>Veicoli</th>
+              <th class="num">Totale 2026</th>
+              <th>Soglie di esenzione sul totale</th>
+              <th>Note</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
     <div class="azioni">
       <button type="button" id="btn-altro-file">Carica un'altra scheda</button>

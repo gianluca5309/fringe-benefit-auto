@@ -6,7 +6,8 @@
 // così i valori inseriti non si perdono muovendosi avanti e indietro tra
 // i passi, senza bisogno di un oggetto di stato parallelo per ogni campo.
 
-import { computeFringeBenefit } from "./engine.js";
+import { calcolaConCasiDubbi } from "./casi-dubbi.js";
+import { ANNO_TABELLE_ACI } from "./config.js";
 import { loadAciData, cercaAci, debounce } from "./aci.js";
 import { validaFormatoTarga, lookupPlate } from "./plate.js";
 
@@ -376,8 +377,11 @@ function initStep3() {
   $("btn-step3-indietro").addEventListener("click", () => mostraStep(2));
   $("btn-step3-calcola").addEventListener("click", () => {
     const input = raccogliInput();
-    const risultato = computeFringeBenefit(input);
-    renderRisultato(risultato);
+    if (input.annoImposta !== null && input.annoImposta !== ANNO_TABELLE_ACI) {
+      renderAnnoNonGestito(input.annoImposta);
+    } else {
+      renderRisultato(calcolaConCasiDubbi(input));
+    }
     mostraStep(4);
   });
 }
@@ -450,8 +454,25 @@ function renderAlertAnzianita(annoDecorrenzaIso) {
   return `<div class="riquadro ${classe}"><h4>${titolo}</h4><p>${testo}</p></div>`;
 }
 
-function renderRisultato(r) {
+// Il sito contiene solo le tabelle ACI e le regole del 2026: il 2025 resta
+// regolato dalle norme allora vigenti, il 2027 richiede le nuove tabelle.
+function renderAnnoNonGestito(anno) {
+  $("risultato-contenuto").innerHTML = `
+    <div class="riquadro errore non-richiudibile">
+      <h4>Periodo del ${anno} non gestito</h4>
+      <p>Il calcolatore contiene le tabelle ACI e le regole del ${ANNO_TABELLE_ACI} (D.Lgs. 148/2026). ${
+        anno < ANNO_TABELLE_ACI
+          ? `Il ${anno} resta regolato dalle norme allora vigenti e non va ricalcolato con queste regole.`
+          : `Per il ${anno} servono le tabelle ACI del ${anno}, da caricare nel sito quando vengono pubblicate.`
+      }</p>
+      <button type="button" class="primario" id="btn-torna-step3-anno">← Correggi il periodo</button>
+    </div>`;
+  $("btn-torna-step3-anno").addEventListener("click", () => mostraStep(3));
+}
+
+function renderRisultato(calcolo) {
   const el = $("risultato-contenuto");
+  const r = calcolo.risultato;
 
   if (r.errors.length > 0) {
     const co2Mancante = r.errors.some((e) => e.startsWith("CO2 mancante"));
@@ -479,6 +500,72 @@ function renderRisultato(r) {
     return;
   }
 
+  const cd = calcolo.casoDubbio;
+  if (!cd) {
+    el.innerHTML = htmlSingolo(r);
+    return;
+  }
+
+  // Caso dubbio: entrambi i valori in alto, la spiegazione sotto e il
+  // dettaglio completo di ogni lettura.
+  const righe = cd.letture
+    .map((l) => {
+      if (!l.calcolabile) {
+        return `<tr><td>${escapeHtml(l.etichetta)}</td><td colspan="5">Non calcolabile: ${escapeHtml(l.motivo)}</td></tr>`;
+      }
+      const x = l.risultato;
+      const ruolo =
+        cd.prudente === cd.favorevole ? "" : l === cd.prudente ? "prudente" : l === cd.favorevole ? "favorevole" : "";
+      const magg = [x.maggiorazione50Applicata ? "+50%" : "", x.maggiorazione5Applicata ? "+5%" : ""].filter(Boolean).join(" e ") || "nessuna";
+      return `<tr>
+        <td>${escapeHtml(l.etichetta)}${ruolo ? ` <span class="esito dubbio">${ruolo}</span>` : ""}</td>
+        <td>${escapeHtml(nomeRegime(x.regime))} · ${formatPercentUi(x.coefficiente)}</td>
+        <td>${magg}</td>
+        <td class="num">${formatEuro(x.fringeBenefitPeriodo)}</td>
+        <td class="num">${formatEuro(x.fringeBenefitMensilePeriodo)}</td>
+        <td>${x.soglia !== null ? `${x.superaSoglia ? "supera" : "non supera"} ${String(x.soglia).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} €` : "—"}</td>
+      </tr>`;
+    })
+    .join("");
+  const piuCasi = cd.spiegazioni.length > 1;
+  const titolo = piuCasi ? "due punti della norma non chiariti" : cd.spiegazioni[0].titolo;
+  const valori = cd.prudente && cd.favorevole && cd.prudente !== cd.favorevole
+    ? `<div class="sotto-valori">
+        <div>Lettura prudente: <strong>${formatEuro(cd.prudente.risultato.fringeBenefitPeriodo)}</strong></div>
+        <div>Lettura favorevole: <strong>${formatEuro(cd.favorevole.risultato.fringeBenefitPeriodo)}</strong></div>
+      </div>`
+    : "";
+  let html = `<div class="riquadro dubbio">
+    <h4>Caso dubbio: ${escapeHtml(titolo)}</h4>
+    ${valori}
+    <table class="letture">
+      <thead><tr><th>Lettura</th><th>Regime</th><th>Maggiorazioni</th><th>Periodo</th><th>Mensile</th><th>Soglia</th></tr></thead>
+      <tbody>${righe}</tbody>
+    </table>
+    ${cd.spiegazioni
+      .map(
+        (sp) => `<p><strong>Perché è un caso dubbio${piuCasi ? ` · ${escapeHtml(sp.titolo)}` : ""}</strong></p>
+        <ul>${sp.perche.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`
+      )
+      .join("")}
+    <p>La scelta della lettura spetta allo studio. Sotto, il dettaglio completo di ciascuna.</p>
+  </div>`;
+  for (const l of cd.letture.filter((x) => x.calcolabile)) {
+    html += `<details class="dettaglio-lettura"${l === cd.prudente ? " open" : ""}>
+      <summary><strong>${escapeHtml(l.etichetta)}</strong>: ${formatEuro(l.risultato.fringeBenefitPeriodo)}</summary>
+      ${htmlSingolo(l.risultato, true)}
+    </details>`;
+  }
+  el.innerHTML = html;
+}
+
+function nomeRegime(regime) {
+  return { A: "Ante luglio 2020", B: "Regime CO2", C: "Per alimentazione", E: "Uso aziendale" }[regime] ?? regime;
+}
+
+// Risultato di una singola lettura (o del caso normale). In un caso dubbio
+// gli avvisi che ripetono la spiegazione non si mostrano di nuovo.
+function htmlSingolo(r, inCasoDubbio = false) {
   let html = "";
 
   html += `<div class="esito-principale">
@@ -549,11 +636,16 @@ function renderRisultato(r) {
     </div>`;
   }
 
-  if (r.warnings && r.warnings.length > 0) {
-    html += `<div class="riquadro warning"><h4>Avvisi da verificare manualmente</h4><ul>${r.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`;
+  const avvisi = (r.warnings ?? []).filter(
+    (w) =>
+      !inCasoDubbio ||
+      !(w.startsWith("Caso dubbio") || (r.casiDubbi.includes("RIASSEGNAZIONE_ANTE_2020") && w.startsWith("Regime ante-luglio 2020")))
+  );
+  if (avvisi.length > 0) {
+    html += `<div class="riquadro warning"><h4>Avvisi da verificare manualmente</h4><ul>${avvisi.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`;
   }
 
-  el.innerHTML = html;
+  return html;
 }
 
 function initStep4() {

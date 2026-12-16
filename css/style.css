@@ -29,6 +29,10 @@
   --success-border: #a9d2b1;
   --success-text: #1e5c2c;
 
+  --dubbio-bg: #f3ecfb;
+  --dubbio-border: #b99ae0;
+  --dubbio-text: #4a2a7a;
+
   --radius: 4px;
   --font: -apple-system, "Segoe UI", Arial, sans-serif;
   --font-mono: Consolas, "SFMono-Regular", Menlo, monospace;
@@ -730,6 +734,101 @@ table.riepilogo-veicoli button.link {
   margin: 0.4rem 0;
 }
 
+/* Casi dubbi: più letture della norma, entrambi i valori in vista. */
+.esito.dubbio {
+  border-color: var(--dubbio-border);
+  color: var(--dubbio-text);
+  background: var(--dubbio-bg);
+}
+
+.riquadro.dubbio {
+  background: var(--dubbio-bg);
+  border-color: var(--dubbio-border);
+  color: var(--dubbio-text);
+}
+
+.riquadro.dubbio label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.2rem 1.2rem 0.2rem 0;
+  font-weight: 600;
+}
+
+.val-lettura {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.val-lettura.scelta {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.val-lettura .lettura {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--dubbio-text);
+  margin-left: 0.25rem;
+}
+
+table.riepilogo-veicoli tr.riga-dubbio > td {
+  background: var(--dubbio-bg);
+  color: var(--text);
+  padding: 0.6rem 0.9rem 0.8rem;
+  border-left: 3px solid var(--dubbio-border);
+}
+
+.contenuto-dubbio {
+  max-width: min(68rem, 85vw);
+}
+
+.riga-dubbio h4 {
+  margin: 0.2rem 0 0.4rem;
+  color: var(--dubbio-text);
+  font-size: 0.9rem;
+}
+
+.riga-dubbio ul {
+  margin: 0.3rem 0 0.4rem;
+  padding-left: 1.2rem;
+}
+
+.riga-dubbio li {
+  margin: 0.15rem 0;
+}
+
+table.letture {
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  margin: 0.3rem 0 0.5rem;
+  background: var(--surface);
+}
+
+table.letture th,
+table.letture td {
+  border: 1px solid var(--border);
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+}
+
+table.letture td.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+table.letture tr.scelta td {
+  font-weight: 700;
+}
+
+.nota-soglia {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14161a;
@@ -757,5 +856,29 @@ table.riepilogo-veicoli button.link {
     --success-bg: #12301b;
     --success-border: #2f6b40;
     --success-text: #a9e0b8;
+
+    --dubbio-bg: #2a1f3b;
+    --dubbio-border: #6e4fa3;
+    --dubbio-text: #d8c4f5;
   }
+}
+
+details.dettaglio-lettura {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.8rem;
+  margin: 0.6rem 0;
+  background: var(--surface);
+}
+
+details.dettaglio-lettura summary {
+  cursor: pointer;
+}
+
+.riquadro.dubbio .sotto-valori {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  font-size: 1.05rem;
+  margin: 0.3rem 0 0.5rem;
 }

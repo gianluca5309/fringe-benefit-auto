@@ -12,7 +12,8 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 
 - `js/config.js` — parametri normativi e flag interpretativi
 - `js/engine.js` — motore di calcolo (funzioni pure, zero DOM)
-- `test/cases.js` — unica fonte dei 38 casi di test e dell'asserzione automatica
+- `js/casi-dubbi.js` — casi in cui la norma ammette più letture: calcolo di tutte le letture e spiegazione
+- `test/cases.js` — unica fonte dei 47 casi di test e dell'asserzione automatica
 - `test/run-tests.js` — runner Node senza dipendenze: `node test/run-tests.js`
 - `test/engine.test.html` — stesso set di casi eseguibile nel browser
 - `data-input/` — i 16 file .xlsx scaricati da aci.it (tabelle ACI 2026), input dell'import
@@ -20,7 +21,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `data/aci-2026.json` — dataset ACI reale (5.130 righe), usato dalla ricerca ACI in Fase 2B
 - `js/aci.js` — ricerca fuzzy sul dataset ACI (marca+modello, con debounce)
 - `js/plate.js` — validazione formato targa italiana e lookup mock (5 veicoli di collaudo)
-- `js/ui.js` — orchestrazione del wizard a 4 passi, unico punto che chiama `computeFringeBenefit`
+- `js/ui.js` — orchestrazione del wizard a 4 passi (calcolo tramite `calcolaConCasiDubbi`)
 - `index.html` — struttura dei 4 passi (targa, valore base, dati contrattuali, risultato)
 - `css/style.css` — stile dello strumento (zero framework, zero CDN)
 - `package.json` — `"type": "module"`; `xlsx` come dev dependency solo per `tools/import-aci.js` (vedi sotto)
@@ -58,20 +59,59 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   avviso esplicito.
 - **Soglie di esenzione:** per ogni veicolo la pagina indica se il valore
   del periodo supera 1.000 € e se supera 2.000 € (soglie dell'anno da
-  `SOGLIE_ESENZIONE`). "Figli a carico" nella scheda è facoltativo e solo
+  `SOGLIE_ESENZIONE`). Se la stessa persona ha più veicoli nell'anno (per
+  esempio auto in preassegnazione e auto definitiva) le soglie si
+  verificano sul totale della persona, mostrato anche nella tabella
+  "Dipendenti con più veicoli" (abbinamento per nome come scritto nella
+  scheda). "Figli a carico" nella scheda è facoltativo e solo
   informativo; gli altri benefit del dipendente non si raccolgono nella
   scheda (si verificano con i dati del cedolino), quindi al motore si
   passa `altriFringeBenefitAnno: 0`.
+- **Casi dubbi:** vedi la sezione dedicata. Nella tabella compaiono con
+  entrambi i valori (prudente e favorevole) e, sotto, le letture possibili
+  e il perché del dubbio. Un'impostazione sopra la tabella decide quale
+  valore entra nei totali, nelle soglie e nel CSV (default: prudente).
+- **Anno:** la pagina accetta solo schede del 2026 (anno delle tabelle ACI
+  caricate, `ANNO_TABELLE_ACI`).
 - **Auto elettriche nel regime CO2:** la scheda non chiede le emissioni;
   si considerano 0 g/km, con avviso.
 - **Esportazione:** file CSV per Excel italiano (separatore ";", virgola
   decimale, UTF-8 con BOM), con le celle di testo provenienti dal file del
   cliente neutralizzate contro l'interpretazione come formule.
 
-`test/scheda.test.js` verifica 23 veicoli di prova (tutti i regimi,
+`test/scheda.test.js` verifica 27 veicoli di prova (tutti i regimi,
 proroga e riassegnazione, salvaguardia, fuori elenco, valore normale, uso
 aziendale, date incoerenti, dati mancanti, date incollate come testo,
-assegnatario ripetuto) e tre importi calcolati a mano.
+assegnatario ripetuto, i due casi dubbi, una preassegnazione) con importi
+calcolati a mano e i totali per persona.
+
+## Casi dubbi (nessuna prassi AdE sul D.Lgs. 148/2026)
+
+Il motore riconosce due situazioni in cui la norma ammette più letture e
+le segnala in `casiDubbi`; `js/casi-dubbi.js` ricalcola il veicolo con
+tutte le letture e indica la prudente (importo più alto) e la favorevole
+(importo più basso). Le pagine mostrano sempre entrambi i valori: la
+scelta spetta allo studio.
+
+| Caso | Letture | Opzione del motore |
+|---|---|---|
+| Contratto stipulato entro il 30/06/2020, auto riassegnata ad altro dipendente (`RIASSEGNAZIONE_ANTE_2020`) | il 30% segue il veicolo / la riassegnazione è un nuovo contratto | `letturaRiassegnazioneAnte2020`: `CONTINUITA` (default) / `NUOVO_CONTRATTO` |
+| Auto immatricolata prima del 01/07/2020 che per date ricade nel regime CO2 (`IMMATRICOLATA_ANTE_07_2020`) | regime CO2 / regime per alimentazione (terza lettura, valore normale, non calcolata) | `letturaImmatricolateAnte2020`: `CO2` (default) / `ALIMENTAZIONE` |
+
+La continuità alla riassegnazione è prevista espressamente solo per il
+regime transitorio CO2 (art. 1 c. 48-bis L. 207/2024 come sostituito dal
+D.Lgs. 148/2026); la "nuova immatricolazione" del regime CO2 è quella dal
+01/07/2020 (ris. AdE 46/E/2020). La proroga dello stesso contratto ante
+luglio 2020 non è un caso dubbio.
+
+## Periodo d'imposta
+
+Il motore rifiuta i periodi d'imposta anteriori al 2026
+(`ANNO_IMPOSTA_MINIMO`): le regole del D.Lgs. 148/2026 decorrono dal 2026
+e il 2025 resta regolato dalle norme allora vigenti. Le pagine accettano
+solo il 2026 (`ANNO_TABELLE_ACI`): per il 2027 vanno caricate le tabelle
+ACI 2027. La maggiorazione del 50% decorre comunque non prima del
+01/01/2026.
 
 ## Import dei dati ACI (Fase 2A)
 

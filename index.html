@@ -208,14 +208,14 @@
       <div class="riga-campi">
         <div class="campo">
           <label for="periodo-inizio">Data inizio periodo</label>
-          <input type="date" id="periodo-inizio" />
+          <input type="date" id="periodo-inizio" min="2026-01-01" max="2026-12-31" />
         </div>
         <div class="campo">
           <label for="periodo-fine">Data fine periodo</label>
-          <input type="date" id="periodo-fine" />
+          <input type="date" id="periodo-fine" min="2026-01-01" max="2026-12-31" />
         </div>
       </div>
-      <p class="aiuto">L'anno d'imposta viene ricavato automaticamente dalla data di inizio periodo.</p>
+      <p class="aiuto">Solo periodi del 2026: il calcolatore contiene le tabelle ACI e le regole del 2026. L'anno d'imposta viene ricavato dalla data di inizio periodo.</p>
     </fieldset>
 
     <fieldset>

@@ -24,6 +24,7 @@
 // mai controllato finora, sui warnings.
 
 import { computeFringeBenefit } from "../js/engine.js";
+import { calcolaConCasiDubbi, risultatoScelto } from "../js/casi-dubbi.js";
 
 // ─────────────────────────────────────────────────────────────────────────
 // Input di base con valori neutri, usato come punto di partenza per ogni
@@ -979,5 +980,192 @@ test("T38", "RIASSEGNAZIONE con date anteriori a quelle del contratto originario
     instances: [istanza(r, { attendeErrore: true })],
     atteso: "errors.length>0, fringeBenefitPeriodo=null",
     ottenuto: `errors.length=${r.errors.length}, fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, errors=${JSON.stringify(r.errors)}`,
+  };
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Periodo d'imposta e casi dubbi (D.Lgs. 148/2026 senza prassi AdE)
+// ─────────────────────────────────────────────────────────────────────────
+
+// T39 — il 2025 resta regolato dalle norme allora vigenti.
+test("T39", "periodo d'imposta 2025 -> errore bloccante (regole D.Lgs. 148/2026 dal 2026)", () => {
+  const r = computeFringeBenefit(
+    baseInput({
+      dataPrimaImmatricolazione: "2018-03-01",
+      dataStipulaContratto: "2023-05-01",
+      dataConsegnaAlDipendente: "2023-05-01",
+      co2: 130,
+      annoImposta: 2025,
+      dataInizioPeriodo: "2025-01-01",
+      dataFinePeriodo: "2025-12-31",
+    })
+  );
+  const pass = r.errors.some((e) => e.startsWith("Periodo d'imposta 2025 non gestito")) && r.fringeBenefitPeriodo === null;
+  return {
+    pass,
+    instances: [istanza(r, { attendeErrore: true })],
+    atteso: "errore 'Periodo d'imposta 2025 non gestito', fringeBenefitPeriodo=null",
+    ottenuto: `errors=${JSON.stringify(r.errors)}`,
+  };
+});
+
+// Auto con contratto ante luglio 2020 riassegnata nel 2026: costo 0,50 €/km.
+function riassegnazioneAnte2020(overrides = {}) {
+  return baseInput({
+    tipoAtto: "RIASSEGNAZIONE",
+    dataPrimaImmatricolazione: "2019-03-01",
+    dataStipulaContratto: "2026-01-01",
+    dataConsegnaAlDipendente: "2026-01-01",
+    contrattoOriginario: {
+      dataOrdineDatore: null,
+      dataStipulaContratto: "2019-04-01",
+      dataConsegnaAlDipendente: "2019-04-10",
+    },
+    ...overrides,
+  });
+}
+
+// T40 — lettura di default: il 30% segue il veicolo (2.250,00), con
+// avviso di caso dubbio.
+test("T40", "riassegnazione di auto ante luglio 2020, lettura 'continuità' -> regime A 2.250,00 + caso dubbio", () => {
+  const r = computeFringeBenefit(riassegnazioneAnte2020());
+  const pass =
+    r.regime === "A" &&
+    r.fringeBenefitPeriodo === 2250 &&
+    r.casiDubbi.includes("RIASSEGNAZIONE_ANTE_2020");
+  return {
+    pass,
+    instances: [istanza(r, { warningsAttesi: ["Caso dubbio", "Regime ante-luglio 2020"] })],
+    atteso: "regime=A, fringeBenefitPeriodo=2250.00, casiDubbi contiene RIASSEGNAZIONE_ANTE_2020",
+    ottenuto: `regime=${r.regime}, fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, casiDubbi=${JSON.stringify(r.casiDubbi)}`,
+  };
+});
+
+// T41 — lettura alternativa: nuovo contratto -> regime C 50% + 50% =
+// 0,50 × 15.000 × 50% × 1,5 = 5.625,00.
+test("T41", "riassegnazione di auto ante luglio 2020, lettura 'nuovo contratto' -> regime C +50% 5.625,00", () => {
+  const r = computeFringeBenefit(riassegnazioneAnte2020(), { letturaRiassegnazioneAnte2020: "NUOVO_CONTRATTO" });
+  const pass =
+    r.regime === "C" && r.coefficiente === 0.5 && r.maggiorazione50Applicata === true && r.fringeBenefitPeriodo === 5625;
+  return {
+    pass,
+    instances: [istanza(r, { warningsAttesi: ["Caso dubbio"] })],
+    atteso: "regime=C, coefficiente=0.50, maggiorazione50Applicata=true, fringeBenefitPeriodo=5625.00",
+    ottenuto: `regime=${r.regime}, coefficiente=${r.coefficiente}, maggiorazione50Applicata=${r.maggiorazione50Applicata}, fringeBenefitPeriodo=${r.fringeBenefitPeriodo}`,
+  };
+});
+
+// T42 — la proroga dello stesso contratto ante luglio 2020 non è un caso
+// dubbio: resta il 30%.
+test("T42", "proroga di contratto ante luglio 2020 -> regime A, nessun caso dubbio", () => {
+  const r = computeFringeBenefit(riassegnazioneAnte2020({ tipoAtto: "PROROGA" }));
+  const pass = r.regime === "A" && r.casiDubbi.length === 0;
+  return {
+    pass,
+    instances: [istanza(r, { warningsAttesi: ["Regime ante-luglio 2020"] })],
+    atteso: "regime=A, casiDubbi=[]",
+    ottenuto: `regime=${r.regime}, casiDubbi=${JSON.stringify(r.casiDubbi)}`,
+  };
+});
+
+// Auto immatricolata nel 2019 e concessa nel 2021, CO2 130 g/km.
+function immatricolataAnte2020(overrides = {}) {
+  return baseInput({
+    dataPrimaImmatricolazione: "2019-11-01",
+    dataStipulaContratto: "2021-03-01",
+    dataConsegnaAlDipendente: "2021-03-10",
+    co2: 130,
+    ...overrides,
+  });
+}
+
+// T43 — lettura di default: regime CO2 30% + 50% = 3.375,00, caso dubbio.
+// Con la lettura alternativa: regime per alimentazione 50% + 50% = 5.625,00.
+test("T43", "auto immatricolata 2019 concessa 2021: CO2 3.375,00 / alimentazione 5.625,00, caso dubbio", () => {
+  const co2 = computeFringeBenefit(immatricolataAnte2020());
+  const alim = computeFringeBenefit(immatricolataAnte2020(), { letturaImmatricolateAnte2020: "ALIMENTAZIONE" });
+  const pass =
+    co2.regime === "B" && co2.fringeBenefitPeriodo === 3375 && co2.casiDubbi.includes("IMMATRICOLATA_ANTE_07_2020") &&
+    alim.regime === "C" && alim.fringeBenefitPeriodo === 5625 && alim.maggiorazione50Applicata === true;
+  return {
+    pass,
+    instances: [
+      istanza(co2, { warningsAttesi: ["Caso dubbio"] }),
+      istanza(alim, { warningsAttesi: ["Caso dubbio"] }),
+    ],
+    atteso: "CO2: regime=B 3375.00 con caso dubbio; alimentazione: regime=C 5625.00 con +50%",
+    ottenuto: `CO2: regime=${co2.regime} ${co2.fringeBenefitPeriodo} ${JSON.stringify(co2.casiDubbi)}; alimentazione: regime=${alim.regime} ${alim.fringeBenefitPeriodo} +50%=${alim.maggiorazione50Applicata}`,
+  };
+});
+
+// T44 — confine: immatricolata il 01/07/2020 è "nuova immatricolazione"
+// (ris. 46/E/2020), nessun caso dubbio; il 30/06/2020 sì.
+test("T44", "confine immatricolazione: 01/07/2020 nessun dubbio, 30/06/2020 caso dubbio", () => {
+  const dal = computeFringeBenefit(immatricolataAnte2020({ dataPrimaImmatricolazione: "2020-07-01" }));
+  const prima = computeFringeBenefit(immatricolataAnte2020({ dataPrimaImmatricolazione: "2020-06-30" }));
+  const pass = dal.casiDubbi.length === 0 && prima.casiDubbi.includes("IMMATRICOLATA_ANTE_07_2020");
+  return {
+    pass,
+    instances: [istanza(dal), istanza(prima, { warningsAttesi: ["Caso dubbio"] })],
+    atteso: "01/07/2020: casiDubbi=[]; 30/06/2020: IMMATRICOLATA_ANTE_07_2020",
+    ottenuto: `01/07/2020: ${JSON.stringify(dal.casiDubbi)}; 30/06/2020: ${JSON.stringify(prima.casiDubbi)}`,
+  };
+});
+
+// T45 — calcolaConCasiDubbi: entrambe le letture, prudente = importo più
+// alto, favorevole = importo più basso.
+test("T45", "calcolaConCasiDubbi: riassegnazione ante 2020 -> prudente 5.625,00, favorevole 2.250,00", () => {
+  const c = calcolaConCasiDubbi(riassegnazioneAnte2020());
+  const cd = c.casoDubbio;
+  const pass =
+    cd !== null &&
+    cd.letture.length === 2 &&
+    cd.completo === true &&
+    risultatoScelto(c, "prudente").fringeBenefitPeriodo === 5625 &&
+    risultatoScelto(c, "favorevole").fringeBenefitPeriodo === 2250 &&
+    cd.spiegazioni.length === 1;
+  return {
+    pass,
+    instances: [istanza(c.risultato, { warningsAttesi: ["Caso dubbio", "Regime ante-luglio 2020"] })],
+    atteso: "2 letture, prudente 5625.00, favorevole 2250.00, 1 spiegazione",
+    ottenuto: cd
+      ? `${cd.letture.length} letture (${cd.letture.map((l) => `${l.etichetta}: ${l.risultato.fringeBenefitPeriodo}`).join("; ")}), completo=${cd.completo}`
+      : "nessun caso dubbio",
+  };
+});
+
+// T46 — riassegnazione nel 2023 di un'auto ante luglio 2020 senza CO2: la
+// lettura "nuovo contratto" ricade nel regime CO2 e anche nel secondo caso
+// dubbio; quella lettura non è calcolabile e viene segnalata.
+test("T46", "riassegnazione 2023 di auto ante 2020 senza CO2 -> 3 letture, una non calcolabile", () => {
+  const c = calcolaConCasiDubbi(
+    riassegnazioneAnte2020({ dataStipulaContratto: "2023-02-01", dataConsegnaAlDipendente: "2023-02-01" })
+  );
+  const cd = c.casoDubbio;
+  const nonCalc = cd?.letture.filter((l) => !l.calcolabile) ?? [];
+  const pass =
+    cd !== null &&
+    cd.codici.length === 2 &&
+    cd.letture.length === 3 &&
+    nonCalc.length === 1 &&
+    nonCalc[0].motivo.includes("CO2") &&
+    cd.completo === false;
+  return {
+    pass,
+    instances: [istanza(c.risultato, { warningsAttesi: ["Caso dubbio", "Regime ante-luglio 2020"] })],
+    atteso: "2 codici, 3 letture di cui 1 non calcolabile per CO2 mancante",
+    ottenuto: cd ? `codici=${JSON.stringify(cd.codici)}, letture=${cd.letture.length}, non calcolabili=${nonCalc.length}` : "nessun caso dubbio",
+  };
+});
+
+// T47 — un'auto senza casi dubbi non viene ricalcolata.
+test("T47", "calcolaConCasiDubbi su caso ordinario -> casoDubbio null", () => {
+  const c = calcolaConCasiDubbi(baseInput());
+  const pass = c.casoDubbio === null && c.risultato.regime === "C";
+  return {
+    pass,
+    instances: [istanza(c.risultato)],
+    atteso: "casoDubbio=null, regime=C",
+    ottenuto: `casoDubbio=${c.casoDubbio}, regime=${c.risultato.regime}`,
   };
 });
