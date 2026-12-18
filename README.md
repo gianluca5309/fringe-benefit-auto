@@ -13,7 +13,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `js/config.js` — parametri normativi e flag interpretativi
 - `js/engine.js` — motore di calcolo (funzioni pure, zero DOM)
 - `js/casi-dubbi.js` — casi in cui la norma ammette più letture: calcolo di tutte le letture e spiegazione
-- `test/cases.js` — unica fonte dei 47 casi di test e dell'asserzione automatica
+- `test/cases.js` — unica fonte dei 48 casi di test e dell'asserzione automatica
 - `test/run-tests.js` — runner Node senza dipendenze: `node test/run-tests.js`
 - `test/engine.test.html` — stesso set di casi eseguibile nel browser
 - `data-input/` — i 16 file .xlsx scaricati da aci.it (tabelle ACI 2026), input dell'import
@@ -103,6 +103,17 @@ regime transitorio CO2 (art. 1 c. 48-bis L. 207/2024 come sostituito dal
 D.Lgs. 148/2026); la "nuova immatricolazione" del regime CO2 è quella dal
 01/07/2020 (ris. AdE 46/E/2020). La proroga dello stesso contratto ante
 luglio 2020 non è un caso dubbio.
+
+### Somme trattenute e maggiorazioni (segnalazione)
+
+Il primo periodo della norma determina il valore "al netto delle somme
+eventualmente trattenute al dipendente" e le maggiorazioni del 50% e del
+5% si applicano ai valori così determinati: alla lettera, le maggiorazioni
+colpiscono il valore già netto. Il motore segue la lettura più diffusa
+nei commenti (maggiorazioni sul valore lordo, somme sottratte alla fine),
+che dà l'importo più alto. Quando ci sono somme trattenute e almeno una
+maggiorazione, il risultato riporta in `valoreTrattenuteAlNetto` il valore
+secondo la lettura letterale e un avviso con i due importi.
 
 ## Periodo d'imposta
 

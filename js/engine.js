@@ -89,6 +89,12 @@ function round2(x) {
   return Math.round((x + Number.EPSILON) * 100) / 100;
 }
 
+// Importo in formato italiano per i messaggi: 4016.25 -> "4.016,25 €".
+function euroIt(x) {
+  const [intero, decimali] = round2(x).toFixed(2).split(".");
+  return `${intero.replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${decimali} €`;
+}
+
 // Percentuale in formato italiano (virgola decimale, zeri finali
 // eliminati): 0.3 -> "30%", 0.105 -> "10,5%". Evita gli artefatti in
 // virgola mobile di un semplice coefficiente * 100 (es. 0.29 * 100 =
@@ -669,6 +675,7 @@ function emptyResult(overrides, warnings, errors) {
     fringeBenefitMensilePeriodo: null,
     maggiorazione50Applicata: false,
     maggiorazione5Applicata: false,
+    valoreTrattenuteAlNetto: null,
     annoDecorrenzaMaggiorazione50: null,
     eccedenzaNonDeducibile: null,
     soglia: null,
@@ -960,6 +967,32 @@ export function computeFringeBenefit(input, opzioni) {
     );
   }
 
+  // Ordine tra somme trattenute e maggiorazioni: non chiarito. Il primo
+  // periodo della norma determina il valore "al netto delle somme
+  // eventualmente trattenute al dipendente" e le maggiorazioni (terzo e
+  // quarto periodo) si applicano ai valori così determinati: alla lettera
+  // le maggiorazioni colpiscono il valore già netto. Il motore segue la
+  // lettura più diffusa nei commenti (maggiorazioni sul valore lordo,
+  // trattenute sottratte alla fine), che dà l'importo più alto; qui si
+  // calcola il valore secondo la lettura letterale e lo si segnala.
+  // Per linearità: (lordo/k − T) × k = lordo − T × k, mai negativo.
+  const fattoreMaggiorazioni =
+    (maggiorazione50Applicata ? MAGGIORAZIONE_ANZIANITA : 1) *
+    (maggiorazione5Applicata ? MAGGIORAZIONE_ACCESSORI : 1);
+  let valoreTrattenuteAlNetto = null;
+  if (input.sommeTrattenute > 0 && fattoreMaggiorazioni > 1) {
+    const valoreLordo = valore + trattenutaDeducibile;
+    valoreTrattenuteAlNetto = round2(Math.max(0, valoreLordo - input.sommeTrattenute * fattoreMaggiorazioni));
+    warnings.push(
+      "Somme addebitate e maggiorazioni: il valore è calcolato applicando prima le maggiorazioni " +
+        "e sottraendo poi le somme addebitate al dipendente, come nella maggior parte dei commenti " +
+        "(lettura prudente, importo più alto). Secondo la lettura letterale del nuovo testo le " +
+        "maggiorazioni si applicano al valore già al netto delle somme addebitate: il valore del " +
+        `periodo sarebbe ${euroIt(valoreTrattenuteAlNetto)} invece di ${euroIt(valore)}. ` +
+        "Manca un chiarimento dell'Agenzia delle Entrate."
+    );
+  }
+
   // Valore effettivo del periodo e sua ripartizione mensile. Il mensile è
   // calcolato sui mesi di calendario intersecati dal periodo, NON
   // dividendo per 12: dividere per 12 un periodo parziale produrrebbe un
@@ -1002,6 +1035,7 @@ export function computeFringeBenefit(input, opzioni) {
     fringeBenefitMensilePeriodo: round2(fringeBenefitMensilePeriodo),
     maggiorazione50Applicata,
     maggiorazione5Applicata,
+    valoreTrattenuteAlNetto,
     annoDecorrenzaMaggiorazione50,
     eccedenzaNonDeducibile: round2(eccedenzaNonDeducibile),
     soglia,

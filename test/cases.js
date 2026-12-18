@@ -242,12 +242,15 @@ test("T4", "come T3 ma trattenute 1.000, atteso 3.252,50, eccedenza 0", () => {
       sommeTrattenute: 1000,
     })
   );
-  const pass = r.fringeBenefitPeriodo === 3252.5 && r.eccedenzaNonDeducibile === 0;
+  // Lettura letterale (maggiorazioni sul valore già netto delle somme
+  // trattenute): (2.700 − 1.000) × 1,5 × 1,05 = 2.677,50, segnalata.
+  const pass =
+    r.fringeBenefitPeriodo === 3252.5 && r.eccedenzaNonDeducibile === 0 && r.valoreTrattenuteAlNetto === 2677.5;
   return {
     pass,
-    instances: [istanza(r)],
-    atteso: "fringeBenefitPeriodo=3252.50, eccedenzaNonDeducibile=0",
-    ottenuto: `fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, eccedenzaNonDeducibile=${r.eccedenzaNonDeducibile}`,
+    instances: [istanza(r, { warningsAttesi: ["Somme addebitate e maggiorazioni"] })],
+    atteso: "fringeBenefitPeriodo=3252.50, eccedenzaNonDeducibile=0, valoreTrattenuteAlNetto=2677.50",
+    ottenuto: `fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, eccedenzaNonDeducibile=${r.eccedenzaNonDeducibile}, valoreTrattenuteAlNetto=${r.valoreTrattenuteAlNetto}`,
   };
 });
 
@@ -1167,5 +1170,18 @@ test("T47", "calcolaConCasiDubbi su caso ordinario -> casoDubbio null", () => {
     instances: [istanza(c.risultato)],
     atteso: "casoDubbio=null, regime=C",
     ottenuto: `casoDubbio=${c.casoDubbio}, regime=${c.risultato.regime}`,
+  };
+});
+
+// T48 — somme trattenute senza maggiorazioni: l'ordine è irrilevante,
+// nessuna segnalazione. Auto 2025, 0,50 €/km, 50%: 3.750 − 600 = 3.150,00.
+test("T48", "somme trattenute senza maggiorazioni -> nessuna segnalazione sull'ordine", () => {
+  const r = computeFringeBenefit(baseInput({ sommeTrattenute: 600 }));
+  const pass = r.fringeBenefitPeriodo === 3150 && r.valoreTrattenuteAlNetto === null;
+  return {
+    pass,
+    instances: [istanza(r)],
+    atteso: "fringeBenefitPeriodo=3150.00, valoreTrattenuteAlNetto=null",
+    ottenuto: `fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, valoreTrattenuteAlNetto=${r.valoreTrattenuteAlNetto}`,
   };
 });
