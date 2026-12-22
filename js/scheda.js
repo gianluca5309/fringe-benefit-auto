@@ -582,7 +582,7 @@ export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   const avvisi = [...prep.avvisi];
   if (opzioni.ripetuti?.has(chiaveNome(veicolo.grezzo.nome))) {
     avvisi.push(
-      "Lo stesso assegnatario compare su più colonne: le soglie di esenzione sono verificate sul totale dei suoi veicoli (tabella «Dipendenti con più veicoli»)."
+      "Lo stesso assegnatario compare più volte nelle schede caricate (anche in file diversi): le soglie di esenzione sono verificate sul totale dei suoi veicoli (tabella «Dipendenti con più veicoli»)."
     );
   }
   const esito = { indice, veicolo, prep, stato: prep.esito, risultato: null, avvisi, errori: [] };

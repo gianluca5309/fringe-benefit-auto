@@ -882,3 +882,42 @@ details.dettaglio-lettura summary {
   font-size: 1.05rem;
   margin: 0.3rem 0 0.5rem;
 }
+
+/* Elenco dei file caricati nella pagina di importazione. */
+ul.elenco-file {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0;
+}
+
+ul.elenco-file li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin: 0.25rem 0;
+  background: var(--surface);
+}
+
+ul.elenco-file li.con-errore {
+  border-color: var(--error-border);
+  background: var(--error-bg);
+}
+
+ul.elenco-file .nome-file {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+ul.elenco-file .info-file {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  flex: 1;
+}
+
+ul.elenco-file li.con-errore .info-file {
+  color: var(--error-text);
+}

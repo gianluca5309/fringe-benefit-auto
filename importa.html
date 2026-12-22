@@ -20,17 +20,27 @@
   </header>
 
   <section class="step-panel">
-    <h2>Carica la scheda</h2>
+    <h2>Carica le schede</h2>
     <label class="zona-file" id="zona-file" for="file-input">
-      <input type="file" id="file-input" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
-      <span class="zona-file-titolo">Scegli il file Excel restituito dal cliente</span>
-      <span class="zona-file-aiuto">oppure trascinalo qui · formato .xlsx</span>
+      <input type="file" id="file-input" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+      <span class="zona-file-titolo">Scegli i file Excel restituiti dal cliente</span>
+      <span class="zona-file-aiuto">anche più file insieme · oppure trascinali qui · formato .xlsx</span>
     </label>
     <p class="aiuto">
-      Il file viene letto solo nel tuo browser: nessun dato viene inviato
-      in rete.
+      <strong>I file caricati insieme valgono come una sola azienda:</strong>
+      se lo stesso dipendente compare in più file, il suo totale e le soglie
+      di esenzione si calcolano sommando tutti i file. Per passare a
+      un'altra azienda, svuota l'elenco. I file vengono letti solo nel tuo
+      browser: nessun dato viene inviato in rete.
     </p>
     <div id="esito-caricamento" aria-live="polite"></div>
+    <div id="sezione-elenco-file" hidden>
+      <h3 id="titolo-elenco-file">File caricati</h3>
+      <ul class="elenco-file" id="elenco-file"></ul>
+      <div class="azioni">
+        <button type="button" id="btn-svuota">Svuota l'elenco (nuova azienda)</button>
+      </div>
+    </div>
   </section>
 
   <section class="step-panel" id="sezione-risultati" hidden>
@@ -90,7 +100,7 @@
       </div>
     </div>
     <div class="azioni">
-      <button type="button" id="btn-altro-file">Carica un'altra scheda</button>
+      <button type="button" id="btn-altro-file">Aggiungi altri file di questa azienda</button>
       <button type="button" class="primario" id="btn-esporta">Scarica i risultati (Excel)</button>
     </div>
   </section>

@@ -67,6 +67,15 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   informativo; gli altri benefit del dipendente non si raccolgono nella
   scheda (si verificano con i dati del cedolino), quindi al motore si
   passa `altriFringeBenefitAnno: 0`.
+- **Più file insieme:** si possono caricare più schede in una volta (o
+  aggiungerle in seguito); tutte valgono come una sola azienda, perché la
+  scheda non contiene la ragione sociale. I totali per dipendente e le
+  soglie sommano i veicoli di tutti i file (abbinamento per nome); le
+  targhe presenti più volte sono segnalate (normale se l'auto è passata da
+  un dipendente all'altro, altrimenti doppione). Un file illeggibile o di
+  un altro anno resta nell'elenco con il motivo, senza bloccare gli altri;
+  un file con lo stesso nome sostituisce il precedente. Il CSV ha la
+  colonna "File". Per un'altra azienda si svuota l'elenco.
 - **Casi dubbi:** vedi la sezione dedicata. Nella tabella compaiono con
   entrambi i valori (prudente e favorevole) e, sotto, le letture possibili
   e il perché del dubbio. Un'impostazione sopra la tabella decide quale

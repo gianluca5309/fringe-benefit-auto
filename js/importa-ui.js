@@ -22,7 +22,20 @@ import { ANNO_TABELLE_ACI } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 
-let stato = null; // { nomeFile, scheda, righeAciPerId, ripetuti, costiManuali: Map, esiti: [], totali: Map }
+// File caricati: tutti insieme valgono come una sola azienda (la scheda
+// non contiene la ragione sociale). Ogni voce: { nome, scheda, errore }.
+let elencoFile = [];
+
+// Costi al km inseriti a mano per i modelli fuori elenco, per veicolo
+// (file + foglio + colonna): restano validi se si aggiungono altri file.
+const costiManuali = new Map();
+let righeAciPerId = null;
+
+// Stato calcolato su tutti i file validi:
+// { nomeFile, piuFile, voci: [{ veicolo, scheda, nomeFile }],
+//   scheda: { annoImposta, veicoli, errori }, targheRipetute, ripetuti,
+//   esiti: [], totali: Map }
+let stato = null;
 
 // Valore da usare nei casi dubbi per totali, soglie ed esportazione:
 // "prudente" (importo più alto, default) o "favorevole". Resta valido anche
@@ -98,12 +111,23 @@ function totalePersona(e) {
 
 // ── Calcolo di tutti i veicoli ──────────────────────────────────────────
 
+function chiaveVoce(voce) {
+  return `${voce.nomeFile}|${voce.veicolo.foglio}|${voce.veicolo.titolo}`;
+}
+
+// Ogni veicolo si valuta con la scheda del proprio file (menu ACI e date).
 function calcolaVeicolo(veicolo, indice) {
-  return valutaVeicolo(veicolo, indice, stato.scheda, {
-    righeAciPerId: stato.righeAciPerId,
-    costoKmManuale: stato.costiManuali.get(indice) ?? null,
+  const voce = stato.voci[indice];
+  return valutaVeicolo(veicolo, indice, voce.scheda, {
+    righeAciPerId,
+    costoKmManuale: costiManuali.get(chiaveVoce(voce)) ?? null,
     ripetuti: stato.ripetuti,
   });
+}
+
+// Nome del file del veicolo, mostrato solo quando i file sono più di uno.
+function etichettaFile(e) {
+  return stato.piuFile ? stato.voci[e.indice].nomeFile : null;
 }
 
 function calcolaTutto() {
@@ -203,7 +227,7 @@ function rigaTabella(e) {
   const nAvvisi = e.avvisi.length + e.errori.length;
   return `
     <tr class="riga-veicolo" data-indice="${e.indice}">
-      <td>${esc(e.veicolo.titolo)}${e.veicolo.foglio !== "Veicoli" ? `<div class="aiuto">${esc(e.veicolo.foglio)}</div>` : ""}</td>
+      <td>${esc(e.veicolo.titolo)}${e.veicolo.foglio !== "Veicoli" ? `<div class="aiuto">${esc(e.veicolo.foglio)}</div>` : ""}${etichettaFile(e) ? `<div class="aiuto">${esc(etichettaFile(e))}</div>` : ""}</td>
       <td class="mono">${esc(d.targa)}</td>
       <td>${esc(d.nome ?? "—")}</td>
       <td>${esc(modello)}</td>
@@ -284,7 +308,7 @@ function dettaglio(e) {
   }
 
   if (e.prep.fuoriElenco && e.stato !== "SOLO_AZIENDALE" && e.stato !== "VALORE_NORMALE") {
-    const attuale = stato.costiManuali.get(e.indice) ?? "";
+    const attuale = costiManuali.get(chiaveVoce(stato.voci[e.indice])) ?? "";
     parti.push(`<div class="riquadro info">
       <h4>Modello non presente nelle tabelle ACI</h4>
       <p>Descrizione del cliente: <strong>${esc(d.modelloLibero ?? "—")}</strong>
@@ -365,7 +389,7 @@ function renderRiepilogo() {
   );
   const totale = calcolati.reduce((s, e) => s + usato(e).fringeBenefitPeriodo, 0);
   $("riepilogo").innerHTML = [
-    voce("Veicoli nella scheda", String(esiti.length)),
+    voce(stato.piuFile ? "Veicoli nelle schede" : "Veicoli nella scheda", String(esiti.length)),
     voce("Calcolati", String(calcolati.length)),
     voce("Da completare o verificare", String(daVedere.length)),
     ...(dubbi.length ? [voce("Casi dubbi", `${dubbi.length} · nei totali lettura ${scelta}`)] : []),
@@ -391,7 +415,7 @@ function renderTotaliPersona() {
       const targhe = g.indici
         .map((i) => stato.esiti[i])
         .filter((e) => e.stato === "CALCOLATO" || ["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato))
-        .map((e) => `<span class="mono">${esc(e.prep.dati.targa)}</span>${e.stato === "CALCOLATO" ? ` ${euro(usato(e).fringeBenefitPeriodo)}` : " da completare"}`)
+        .map((e) => `<span class="mono">${esc(e.prep.dati.targa)}</span>${e.stato === "CALCOLATO" ? ` ${euro(usato(e).fringeBenefitPeriodo)}` : " da completare"}${etichettaFile(e) ? ` <span class="aiuto">(${esc(etichettaFile(e))})</span>` : ""}`)
         .join("<br>");
       const note = [
         g.daCompletare ? `Totale parziale: ${g.daCompletare} veicol${g.daCompletare === 1 ? "o" : "i"} da completare.` : "",
@@ -413,6 +437,14 @@ function render() {
   $("titolo-risultati").textContent = `Risultati — ${stato.nomeFile}`;
   renderRiepilogo();
   const generali = stato.scheda.errori.map((x) => `<div class="riquadro errore">${esc(x)}</div>`);
+  const tr = stato.targheRipetute;
+  if (tr.length) {
+    generali.push(`<div class="riquadro warning">
+      <h4>${tr.length === 1 ? "Una targa compare" : `${tr.length} targhe compaiono`} più volte</h4>
+      <p>È normale se l'auto è passata da un dipendente all'altro nel corso dell'anno; altrimenti è un doppione da eliminare.</p>
+      <ul>${tr.map((x) => `<li><span class="mono">${esc(x.targa)}</span>: ${esc(x.dove)}</li>`).join("")}</ul>
+    </div>`);
+  }
   $("avvisi-generali").innerHTML = generali.join("");
   $("tabella-veicoli").querySelector("tbody").innerHTML = stato.esiti.length
     ? stato.esiti.map(rigaTabella).join("")
@@ -428,38 +460,116 @@ function mostraErrore(msg) {
 
 // ── Caricamento ─────────────────────────────────────────────────────────
 
-async function caricaFile(file) {
-  if (!file) return;
-  $("esito-caricamento").innerHTML = '<div class="riquadro info">Lettura del file in corso…</div>';
+// Legge uno o più file e li aggiunge all'elenco: un file con lo stesso
+// nome sostituisce quello già caricato. Un file illeggibile o di un altro
+// anno resta nell'elenco con il motivo, senza bloccare gli altri.
+async function caricaFile(lista) {
+  const files = [...(lista ?? [])].filter(Boolean);
+  if (files.length === 0) return;
+  $("esito-caricamento").innerHTML =
+    `<div class="riquadro info">Lettura ${files.length === 1 ? "del file" : `di ${files.length} file`} in corso…</div>`;
   try {
-    const [cartella, righeAci] = await Promise.all([leggiXlsx(await file.arrayBuffer()), loadAciData()]);
-    const scheda = leggiScheda(cartella);
-    if (scheda.veicoli.length === 0 && scheda.errori.length > 0) {
-      mostraErrore(scheda.errori.join(" "));
-      return;
-    }
-    if (scheda.annoImposta !== ANNO_TABELLE_ACI) {
-      mostraErrore(
-        `La scheda è per l'anno ${scheda.annoImposta}: il sito contiene le tabelle ACI e le regole del ${ANNO_TABELLE_ACI}, ` +
-          "quindi non può calcolarla."
-      );
-      return;
-    }
-    stato = {
-      nomeFile: file.name,
-      scheda,
-      righeAciPerId: new Map(righeAci.map((r) => [r.id, r])),
-      ripetuti: assegnatariRipetuti(scheda.veicoli),
-      costiManuali: new Map(),
-      esiti: [],
-    };
-    calcolaTutto();
-    $("esito-caricamento").innerHTML =
-      `<div class="riquadro successo">Letto il file <strong>${esc(file.name)}</strong>: ${scheda.veicoli.length} veicol${scheda.veicoli.length === 1 ? "o" : "i"}.</div>`;
-    render();
+    if (!righeAciPerId) righeAciPerId = new Map((await loadAciData()).map((r) => [r.id, r]));
   } catch (err) {
-    mostraErrore(`Impossibile leggere il file: ${err.message}`);
+    mostraErrore(`Impossibile caricare le tabelle ACI: ${err.message}`);
+    return;
   }
+  let conErrore = 0;
+  for (const file of files) {
+    let voce;
+    try {
+      const scheda = leggiScheda(await leggiXlsx(await file.arrayBuffer()));
+      if (scheda.veicoli.length === 0 && scheda.errori.length > 0) {
+        voce = { nome: file.name, scheda: null, errore: scheda.errori.join(" ") };
+      } else if (scheda.annoImposta !== ANNO_TABELLE_ACI) {
+        voce = {
+          nome: file.name,
+          scheda: null,
+          errore: `La scheda è per l'anno ${scheda.annoImposta}: il sito contiene le tabelle ACI e le regole del ${ANNO_TABELLE_ACI}.`,
+        };
+      } else {
+        voce = { nome: file.name, scheda, errore: null };
+      }
+    } catch (err) {
+      voce = { nome: file.name, scheda: null, errore: `Impossibile leggere il file: ${err.message}` };
+    }
+    if (voce.errore) conErrore += 1;
+    const k = elencoFile.findIndex((f) => f.nome === voce.nome);
+    if (k >= 0) elencoFile[k] = voce;
+    else elencoFile.push(voce);
+  }
+  const letti = files.length - conErrore;
+  $("esito-caricamento").innerHTML =
+    `<div class="riquadro ${conErrore ? "warning" : "successo"}">` +
+    `${files.length === 1 ? "Letto 1 file" : `Letti ${files.length} file`}` +
+    `${conErrore ? `: ${letti} caricat${letti === 1 ? "o" : "i"}, ${conErrore} con errori (vedi elenco)` : ""}.</div>`;
+  ricostruisci();
+}
+
+// Targhe presenti in più colonne o in più file: normale se l'auto è
+// passata da un dipendente all'altro nell'anno, altrimenti è un doppione.
+function avvisiTargheRipetute(voci, piuFile) {
+  const perTarga = new Map();
+  for (const v of voci) {
+    const targa = String(v.veicolo.grezzo.targa ?? "").toUpperCase().replace(/[\s-]/g, "");
+    if (!targa) continue;
+    if (!perTarga.has(targa)) perTarga.set(targa, []);
+    perTarga.get(targa).push(v);
+  }
+  return [...perTarga]
+    .filter(([, lista]) => lista.length > 1)
+    .map(([targa, lista]) => ({
+      targa,
+      dove: lista
+        .map((v) => `${v.veicolo.titolo}${v.veicolo.foglio !== "Veicoli" ? ` (${v.veicolo.foglio})` : ""}${piuFile ? ` del file ${v.nomeFile}` : ""}`)
+        .join(", "),
+    }));
+}
+
+// Ricalcola tutto sui file validi dell'elenco.
+function ricostruisci() {
+  renderElencoFile();
+  const validi = elencoFile.filter((f) => f.scheda);
+  if (validi.length === 0) {
+    stato = null;
+    $("sezione-risultati").hidden = true;
+    return;
+  }
+  const piuFile = validi.length > 1;
+  const voci = validi.flatMap((f) => f.scheda.veicoli.map((veicolo) => ({ veicolo, scheda: f.scheda, nomeFile: f.nome })));
+  const veicoli = voci.map((v) => v.veicolo);
+  stato = {
+    nomeFile: piuFile ? `${validi.length} file` : validi[0].nome,
+    piuFile,
+    voci,
+    scheda: {
+      annoImposta: ANNO_TABELLE_ACI,
+      veicoli,
+      errori: validi.flatMap((f) => f.scheda.errori.map((x) => (piuFile ? `${f.nome}: ${x}` : x))),
+    },
+    targheRipetute: avvisiTargheRipetute(voci, piuFile),
+    ripetuti: assegnatariRipetuti(veicoli),
+    esiti: [],
+  };
+  calcolaTutto();
+  render();
+}
+
+function renderElencoFile() {
+  $("sezione-elenco-file").hidden = elencoFile.length === 0;
+  $("titolo-elenco-file").textContent = `File caricati (${elencoFile.length})`;
+  $("elenco-file").innerHTML = elencoFile
+    .map((f, i) => {
+      const info = f.errore
+        ? `Non caricato: ${f.errore}`
+        : `${f.scheda.veicoli.length} veicol${f.scheda.veicoli.length === 1 ? "o" : "i"}`;
+      return `<li class="${f.errore ? "con-errore" : ""}">
+        <span class="nome-file">${esc(f.nome)}</span>
+        <span class="info-file">${esc(info)}</span>
+        <button type="button" class="link btn-togli-file" data-indice="${i}">Togli</button>
+      </li>`;
+    })
+    .join("");
 }
 
 // ── Esportazione (CSV per Excel italiano: separatore ";", virgola decimale) ──
@@ -491,7 +601,7 @@ function etichettaEsitoTesto(e) {
 
 function esportaCsv() {
   const intest = [
-    "Foglio", "Colonna", "Targa", "Assegnatario", "Rapporto", "Marca", "Modello",
+    "File", "Foglio", "Colonna", "Targa", "Assegnatario", "Rapporto", "Marca", "Modello",
     "Costo km (EUR)", "Alimentazione", "Prima immatricolazione", "Tipo assegnazione",
     "Esito", "Regime", "Coefficiente", "Maggiorazione 50%", "Maggiorazione 5%",
     "Valore annuo intero (EUR)", "Dal", "Al", "Giorni", "Mesi",
@@ -521,6 +631,7 @@ function esportaCsv() {
       ...(cd ? cd.spiegazioni.map((sp) => `Caso dubbio: ${sp.titolo}`) : []),
     ].join(" | ");
     return [
+      testoCsv(stato.voci[e.indice].nomeFile),
       testoCsv(e.veicolo.foglio), testoCsv(e.veicolo.titolo), testoCsv(d.targa), testoCsv(d.nome),
       testoCsv(d.rapporto), testoCsv(d.marca),
       testoCsv(d.modello === VOCE_NON_PRESENTE ? d.modelloLibero : d.modello),
@@ -548,7 +659,9 @@ function esportaCsv() {
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `Fringe_benefit_${stato.scheda.annoImposta}_${stato.nomeFile.replace(/\.xlsx$/i, "")}.csv`;
+  a.download = stato.piuFile
+    ? `Fringe_benefit_${stato.scheda.annoImposta}_${stato.voci.length}_veicoli_da_${stato.nomeFile.replace(" ", "_")}.csv`
+    : `Fringe_benefit_${stato.scheda.annoImposta}_${stato.nomeFile.replace(/\.xlsx$/i, "")}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -560,7 +673,10 @@ function esportaCsv() {
 function init() {
   const input = $("file-input");
   const zona = $("zona-file");
-  input.addEventListener("change", () => caricaFile(input.files[0]));
+  input.addEventListener("change", async () => {
+    await caricaFile(input.files);
+    input.value = ""; // permette di ricaricare lo stesso file aggiornato
+  });
   zona.addEventListener("dragover", (ev) => {
     ev.preventDefault();
     zona.classList.add("trascina");
@@ -569,11 +685,24 @@ function init() {
   zona.addEventListener("drop", (ev) => {
     ev.preventDefault();
     zona.classList.remove("trascina");
-    caricaFile(ev.dataTransfer.files[0]);
+    caricaFile(ev.dataTransfer.files);
   });
   $("btn-altro-file").addEventListener("click", () => {
     input.value = "";
     input.click();
+  });
+  $("btn-svuota").addEventListener("click", () => {
+    elencoFile = [];
+    costiManuali.clear();
+    $("esito-caricamento").innerHTML = "";
+    ricostruisci();
+  });
+  $("elenco-file").addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".btn-togli-file");
+    if (!btn) return;
+    const tolto = elencoFile.splice(Number(btn.dataset.indice), 1)[0];
+    for (const k of [...costiManuali.keys()]) if (k.startsWith(`${tolto.nome}|`)) costiManuali.delete(k);
+    ricostruisci();
   });
   $("btn-esporta").addEventListener("click", () => stato && esportaCsv());
   for (const radio of document.querySelectorAll('input[name="scelta-dubbi"]')) {
@@ -600,7 +729,7 @@ function init() {
         $(`costo-km-${i}`).focus();
         return;
       }
-      stato.costiManuali.set(i, valore);
+      costiManuali.set(chiaveVoce(stato.voci[i]), valore);
       stato.esiti[i] = calcolaVeicolo(stato.scheda.veicoli[i], i);
       render();
       $(`dettaglio-${i}`).hidden = false;
