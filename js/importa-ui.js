@@ -17,7 +17,9 @@ import {
   totaliPerAssegnatario,
   risultatoUsato,
   chiaveNome,
+  problemiVeicolo,
 } from "./scheda.js";
+import { creaXlsx, STILI } from "./xlsx-writer.js";
 import { ANNO_TABELLE_ACI } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
@@ -450,6 +452,12 @@ function render() {
     ? stato.esiti.map(rigaTabella).join("")
     : '<tr><td colspan="11" class="aiuto">Nessun veicolo compilato: nella scheda non c\'è nessuna colonna con la targa.</td></tr>';
   renderTotaliPersona();
+  const nProblemi = stato.esiti.filter((e) => problemiVeicolo(e)).length;
+  const btnReport = $("btn-report-problemi");
+  btnReport.textContent = nProblemi
+    ? `Scarica i veicoli da completare (${nProblemi}) in Excel`
+    : "Nessun veicolo da completare";
+  btnReport.disabled = nProblemi === 0 && !elencoFile.some((f) => f.errore || f.scheda?.errori.length);
   $("sezione-risultati").hidden = false;
 }
 
@@ -668,6 +676,74 @@ function esportaCsv() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ── Report Excel dei veicoli da completare ──────────────────────────────
+
+function dataOggi() {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+}
+
+// File Excel con i soli veicoli da sistemare: cosa manca o va corretto e
+// chi deve intervenire. Comprende anche i file e i fogli non letti.
+function esportaReportProblemi() {
+  const intestazione = [
+    "File", "Foglio", "Colonna", "Targa", "Assegnatario", "Situazione", "Cosa manca o va corretto", "Chi deve intervenire",
+  ].map((v) => ({ v, s: STILI.intestazione }));
+  const righeDati = [];
+  for (const f of elencoFile) {
+    const problemiFile = f.errore ? [f.errore] : f.scheda.errori;
+    for (const testo of problemiFile) {
+      righeDati.push([f.nome, "", "", "", "", f.errore ? "File non letto" : "Foglio non letto", testo, "Studio"]);
+    }
+  }
+  let nVeicoli = 0;
+  for (const e of stato?.esiti ?? []) {
+    const p = problemiVeicolo(e);
+    if (!p) continue;
+    nVeicoli += 1;
+    righeDati.push([
+      stato.voci[e.indice].nomeFile,
+      e.veicolo.foglio,
+      e.veicolo.titolo,
+      e.prep.dati.targa ?? "",
+      e.prep.dati.nome ?? "",
+      p.situazione,
+      p.voci.map((v) => `• ${v.testo}${p.chi === "Cliente e studio" ? ` (${v.chi.toLowerCase()})` : ""}`).join("\n"),
+      p.chi,
+    ]);
+  }
+  const celle = righeDati.map((r) =>
+    r.map((v, j) => ({ v, s: j === 6 || j === 5 || j === 0 ? STILI.aCapo : STILI.alto }))
+  );
+  const nomiFile = elencoFile.map((f) => f.nome).join(", ");
+  const righe = [
+    [{ v: `Veicoli da completare o correggere · fringe benefit auto ${ANNO_TABELLE_ACI}`, s: STILI.titolo }],
+    [{
+      v: `${nVeicoli} veicol${nVeicoli === 1 ? "o" : "i"} su ${stato?.esiti.length ?? 0} · schede: ${nomiFile} · generato il ${dataOggi()}`,
+      s: STILI.sottotitolo,
+    }],
+    [],
+    intestazione,
+    ...celle,
+  ];
+  const dati = creaXlsx({
+    nomeFoglio: "Da completare",
+    righe,
+    larghezze: [26, 13, 12, 11, 24, 24, 72, 15],
+    bloccaRighe: 4,
+    filtro: { riga: 4 },
+  });
+  const base = stato?.piuFile ? `${elencoFile.length}_file` : (elencoFile[0]?.nome ?? "scheda").replace(/\.xlsx$/i, "");
+  const blob = new Blob([dati], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `Veicoli_da_completare_${ANNO_TABELLE_ACI}_${base}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // ── Eventi ──────────────────────────────────────────────────────────────
 
 function init() {
@@ -705,6 +781,7 @@ function init() {
     ricostruisci();
   });
   $("btn-esporta").addEventListener("click", () => stato && esportaCsv());
+  $("btn-report-problemi").addEventListener("click", () => stato && esportaReportProblemi());
   for (const radio of document.querySelectorAll('input[name="scelta-dubbi"]')) {
     radio.addEventListener("change", () => {
       if (!radio.checked) return;

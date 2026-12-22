@@ -20,7 +20,9 @@ import {
   totaliPerAssegnatario,
   risultatoUsato,
   chiaveNome,
+  problemiVeicolo,
 } from "../js/scheda.js";
+import { creaXlsx, STILI } from "../js/xlsx-writer.js";
 
 const qui = dirname(fileURLToPath(import.meta.url));
 const righeAci = JSON.parse(readFileSync(join(qui, "../data/aci-2026.json"), "utf8")).righe;
@@ -167,6 +169,56 @@ const rossi = totali.get(chiaveNome("Rossi Mario"));
 verifica(rossi && rossi.calcolati === 2, `Rossi Mario raggruppato: ${rossi?.calcolati} veicoli`);
 const pellegrini = (scelta) => totaliPerAssegnatario(esiti, 2026, scelta).get(chiaveNome("Pellegrini Ugo")).totale;
 verifica(pellegrini("prudente") === 6264.0 && pellegrini("favorevole") === 3758.4, "totale con lettura prudente/favorevole");
+
+// Report dei veicoli da completare: situazione e chi deve intervenire.
+const perNome = new Map(ATTESI.map(([, , nome], i) => [nome, esiti[i]]));
+const REPORT = {
+  "dati mancanti": { situazione: "Dati mancanti", chi: "Cliente" },
+  "date incoerenti": { situazione: "Dati da correggere", chi: "Cliente" },
+  "fuori elenco": { situazione: "Modello fuori elenco ACI", chi: "Studio" },
+  "autocarro": { situazione: "Valore normale: calcolo a parte", chi: "Studio" },
+  "solo privato": { situazione: "Valore normale: calcolo a parte", chi: "Studio" },
+  "consegna 2025 senza ordine": { situazione: "Dati mancanti", chi: "Cliente" },
+  "figli non so e somme mancanti": { situazione: "Calcolato, con dati da confermare", chi: "Cliente" },
+  "nuova 2026 benzina": null,
+  "solo aziendale documentato": null,
+  "restituito nel 2025": null,
+  "riassegnazione ante 2020": null, // caso dubbio: scelta dello studio, non dato mancante
+};
+for (const [nome, atteso] of Object.entries(REPORT)) {
+  const p = problemiVeicolo(perNome.get(nome));
+  if (atteso === null) {
+    verifica(p === null, `report "${nome}": atteso nessun problema, trovato ${JSON.stringify(p)}`);
+  } else {
+    verifica(
+      p && p.situazione === atteso.situazione && p.chi === atteso.chi && p.voci.length > 0,
+      `report "${nome}": ${JSON.stringify(p)}`
+    );
+  }
+}
+const mancantiG = problemiVeicolo(perNome.get("dati mancanti")).voci.map((v) => v.testo);
+verifica(mancantiG.includes("Manca: Modello e versione"), `report "dati mancanti": voci ${JSON.stringify(mancantiG)}`);
+
+// Generatore Excel: il file si rilegge con il lettore del sito, con testi,
+// accenti, a capo e numeri intatti; un testo che inizia con "=" resta testo.
+const xlsx = creaXlsx({
+  nomeFoglio: "Da completare",
+  righe: [
+    [{ v: "Titolo àèìòù €", s: STILI.titolo }],
+    [],
+    ["Targa", "Cosa manca"].map((v) => ({ v, s: STILI.intestazione })),
+    ["AB123CD", { v: "• riga 1\n• riga 2", s: STILI.aCapo }],
+    ["=1+1", 12.5],
+  ],
+  larghezze: [12, 40],
+  bloccaRighe: 3,
+  filtro: { riga: 3 },
+});
+const riletto = (await leggiXlsx(xlsx.buffer)).fogli[0];
+verifica(riletto.nome === "Da completare", `xlsx: nome foglio ${riletto.nome}`);
+verifica(riletto.celle.get("A1") === "Titolo àèìòù €", `xlsx: A1 ${riletto.celle.get("A1")}`);
+verifica(riletto.celle.get("B4") === "• riga 1\n• riga 2", `xlsx: B4 ${JSON.stringify(riletto.celle.get("B4"))}`);
+verifica(riletto.celle.get("A5") === "=1+1" && riletto.celle.get("B5") === 12.5, "xlsx: testo con = e numero");
 
 // Soglie esattamente al limite: si superano solo oltre l'importo.
 const limite = verificaSoglie(1000, 2026);

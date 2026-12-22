@@ -26,6 +26,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `css/style.css` — stile dello strumento (zero framework, zero CDN)
 - `package.json` — `"type": "module"`; `xlsx` come dev dependency solo per `tools/import-aci.js` (vedi sotto)
 - `importa.html` + `js/importa-ui.js` — pagina "Importa la scheda compilata dal cliente" (calcolo di tutti i veicoli di una scheda)
+- `js/xlsx-writer.js` — scrittura di un file .xlsx a un foglio (report dei veicoli da completare)
 - `js/xlsx-reader.js` — lettore minimo di file .xlsx, senza dipendenze (API standard: DecompressionStream, TextDecoder)
 - `js/scheda.js` — interpretazione della scheda raccolta dati e preparazione degli input del motore (funzioni pure)
 - `test/scheda.test.js` + `test/fixtures/scheda-prova.xlsx` — test dell'importazione: `node test/scheda.test.js`
@@ -76,6 +77,14 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   un altro anno resta nell'elenco con il motivo, senza bloccare gli altri;
   un file con lo stesso nome sostituisce il precedente. Il CSV ha la
   colonna "File". Per un'altra azienda si svuota l'elenco.
+- **Report dei veicoli da completare:** il pulsante "Scarica i veicoli da
+  completare" produce un vero file .xlsx (scritto da `js/xlsx-writer.js`,
+  senza librerie) con i soli veicoli da sistemare: situazione, cosa manca
+  o va corretto, chi deve intervenire (cliente o studio). Comprende i file
+  e i fogli non letti e i veicoli calcolati con un'ipotesi da confermare
+  (somme addebitate o rapporto non indicati, accessori senza
+  descrizione). I casi dubbi non ci sono: sono una scelta dello studio.
+  Classificazione in `problemiVeicolo` (`js/scheda.js`).
 - **Casi dubbi:** vedi la sezione dedicata. Nella tabella compaiono con
   entrambi i valori (prudente e favorevole) e, sotto, le letture possibili
   e il perché del dubbio. Un'impostazione sopra la tabella decide quale

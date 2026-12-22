@@ -628,3 +628,74 @@ export function messaggioLeggibile(testoMotore) {
   for (const [tecnico, leggibile] of NOMI_TECNICI) s = s.split(tecnico).join(leggibile);
   return s.replace(/(\d{4})-(\d{2})-(\d{2})/g, "$3/$2/$1");
 }
+
+// ── Report dei veicoli da completare ─────────────────────────────────────
+
+// Avvisi di veicoli calcolati con un'ipotesi che il cliente deve
+// confermare: inizio del testo dell'avviso -> voce del report.
+const DA_CONFERMARE = [
+  [
+    "Accessori pagati dall'azienda senza descrizione",
+    "Accessori pagati dall'azienda: manca la descrizione (serve per la maggiorazione del 5%)",
+  ],
+  [
+    "Somme addebitate al dipendente non indicate",
+    "Somme addebitate al dipendente non indicate: considerate pari a 0, da confermare",
+  ],
+  [
+    "Rapporto con l'azienda non indicato",
+    "Rapporto con l'azienda non indicato: considerato «Dipendente», da confermare",
+  ],
+];
+
+// Cosa manca o va corretto per un veicolo, e chi deve intervenire
+// (il cliente nella scheda, oppure lo studio). Restituisce null se il
+// veicolo non ha niente da sistemare. I casi dubbi non sono qui: sono una
+// scelta dello studio, non un dato mancante.
+// { situazione, voci: [{ testo, chi: "Cliente" | "Studio" }], chi }
+export function problemiVeicolo(e) {
+  if (e.stato === "FUORI_PERIODO") return null;
+  const voci = [];
+  const cliente = (testo) => voci.push({ testo, chi: "Cliente" });
+  const studio = (testo) => voci.push({ testo, chi: "Studio" });
+  const { mancanti = [], nonValidi = [], dati } = e.prep;
+
+  for (const k of mancanti) if (k !== "costoKmManuale") cliente(`Manca: ${NOMI_CAMPI[k] ?? k}`);
+  for (const k of nonValidi) {
+    cliente(
+      k === "modello"
+        ? "Modello e versione: voce non riconosciuta, riselezionarla dal menu della scheda"
+        : `Valore non valido: ${NOMI_CAMPI[k] ?? k}`
+    );
+  }
+  for (const x of e.errori) cliente(`Da correggere: ${x}`);
+  if (mancanti.includes("costoKmManuale")) {
+    studio("Modello non presente nelle tabelle ACI: indicare nel sito il costo al km del modello più simile");
+  }
+  if (e.stato === "VALORE_NORMALE") {
+    studio(
+      dati.uso === "Solo privato"
+        ? "Auto in uso solo privato: valore normale da calcolare a parte"
+        : "Veicolo escluso dal forfait ACI (autocarro o altra categoria): valore normale da calcolare a parte"
+    );
+  }
+  if (e.stato === "SOLO_AZIENDALE" && dati.usoDocumentato === "No") {
+    cliente("Uso solo aziendale dichiarato ma non documentato: senza documentazione il fringe benefit va calcolato");
+  }
+  for (const [inizio, testoVoce] of DA_CONFERMARE) {
+    if (e.avvisi.some((a) => a.startsWith(inizio))) cliente(testoVoce);
+  }
+  if (voci.length === 0) return null;
+
+  let situazione;
+  if (e.stato === "ERRORE") situazione = "Dati da correggere";
+  else if (e.stato === "VALORE_NORMALE") situazione = "Valore normale: calcolo a parte";
+  else if (e.stato === "SOLO_AZIENDALE") situazione = "Uso solo aziendale da documentare";
+  else if (e.stato === "CALCOLATO") situazione = "Calcolato, con dati da confermare";
+  else if (e.prep.fuoriElenco && mancanti.length === 1 && mancanti[0] === "costoKmManuale" && nonValidi.length === 0) {
+    situazione = "Modello fuori elenco ACI";
+  } else situazione = "Dati mancanti";
+
+  const chi = [...new Set(voci.map((v) => v.chi))];
+  return { situazione, voci, chi: chi.length > 1 ? "Cliente e studio" : chi[0] };
+}
