@@ -378,12 +378,14 @@ function validateInput(input) {
     );
   }
 
-  // Coerenza cronologica delle date del contratto in esame.
+  // Coerenza cronologica delle date del contratto in esame. Con la proroga il
+  // dipendente ha già l'auto: la consegna precede normalmente il rinnovo e
+  // non va segnalata.
   validaCronologiaTripletta(
     "",
     input.dataPrimaImmatricolazione,
     input.dataOrdineDatore,
-    input.dataStipulaContratto,
+    input.tipoAtto === "PROROGA" ? null : input.dataStipulaContratto,
     input.dataConsegnaAlDipendente,
     errors,
     warnings

@@ -413,6 +413,40 @@ for (const [a, b, uguali] of [
   verifica(senzaData.incroci.targhe[0].verificabile === false, "targa ripetuta senza date: data per regolare");
 }
 
+// ── Proroga con la data del rinnovo scritta come consegna ────────────────
+
+{
+  // Golf nel regime CO2 (30%), prima consegna il 20/01/2023, rinnovo dal
+  // 01/07/2026: anno intero 2.505,60; dal rinnovo 184 giorni, 1.263,10.
+  const PROROGA = "Proroga allo stesso dipendente";
+  const golf = (valori) =>
+    variante("riassegnazione CO2", { tipoAssegnazione: PROROGA, dataAtto: "01/07/2026", dataConsegna: "01/07/2026", ...valori });
+  const segnalata = (e) => e.proroga !== null && vociReport(e).some((t) => t.startsWith("Proroga: con consegna"));
+
+  const rinnovo = valuta(golf()).esiti[0];
+  verifica(rinnovo.risultato.giorni === 184 && rinnovo.risultato.fringeBenefitPeriodo === 1263.1, `proroga dal rinnovo: ${rinnovo.risultato?.fringeBenefitPeriodo}`);
+  verifica(segnalata(rinnovo) && rinnovo.proroga.dal === "2026-01-01" && rinnovo.proroga.al === "2026-06-30", `proroga dal rinnovo: ${JSON.stringify(rinnovo.proroga)}`);
+  verifica(problemiVeicolo(rinnovo).chi === "Cliente", "proroga dal rinnovo: report non al cliente");
+
+  const giusta = valuta(golf({ dataConsegna: "20/01/2023" })).esiti[0];
+  verifica(giusta.risultato.giorni === 365 && giusta.risultato.fringeBenefitPeriodo === 2505.6, `proroga con la consegna vera: ${giusta.risultato?.fringeBenefitPeriodo}`);
+  verifica(!segnalata(giusta) && giusta.avvisi.length === 0 && problemiVeicolo(giusta) === null, `proroga con la consegna vera: ${JSON.stringify(giusta.avvisi)}`);
+
+  verifica(!segnalata(valuta(golf({ dataConsegna: "01/01/2026" })).esiti[0]), "proroga dal 1° gennaio: segnalata, ma l'anno è intero");
+  verifica(!segnalata(valuta(golf({ origAtto: "01/07/2026", origConsegna: "01/07/2026" })).esiti[0]), "proroga con prima concessione nello stesso giorno: segnalata a torto");
+  verifica(!segnalata(valuta(golf({ tipoAssegnazione: "Riassegnazione da altro dipendente" })).esiti[0]), "riassegnazione: segnalata come proroga");
+  verifica(valuta(golf({ origAtto: "05/02/2026", origConsegna: "10/02/2026", immatricolazione: "01/02/2026" })).esiti[0].proroga?.dal === "2026-02-10", "proroga di un'auto concessa nell'anno: giorni non contati sbagliati");
+  verifica(segnalata(valuta(golf({ origAtto: null, origConsegna: null })).esiti[0]), "proroga senza prima concessione: non segnalata");
+  const dopo = valuta(golf({ dataAtto: "01/01/2027", dataConsegna: "01/01/2027" })).esiti[0];
+  verifica(dopo.stato === "FUORI_PERIODO" && segnalata(dopo) && dopo.proroga.al === "2026-12-31", `proroga dal 2027: ${dopo.stato} ${JSON.stringify(dopo.proroga)}`);
+
+  // Anno già diviso in due colonne della stessa persona: niente da segnalare.
+  const prima = variante("CO2 2022", { targa: "GG222GG", nome: "Fontana Marco", dataConsegna: "20/01/2023", dataAtto: "10/01/2023", dataRestituzione: "30/06/2026" });
+  verifica(!segnalata(valuta([prima, golf({ targa: "GG222GG" })]).esiti[1]), "anno diviso in due colonne: segnalato a torto");
+  const altro = variante("CO2 2022", { targa: "GG222GG", nome: "Verdi Luca", dataConsegna: "20/01/2023", dataAtto: "10/01/2023", dataRestituzione: "30/06/2026" });
+  verifica(segnalata(valuta([altro, golf({ targa: "GG222GG" })]).esiti[1]), "prima l'auto era di un'altra persona: non segnalato");
+}
+
 // ── File con lo stesso nome ──────────────────────────────────────────────
 
 {

@@ -731,13 +731,23 @@ function giorniTra(dal, al) {
   return utc(al) - utc(dal) + 1;
 }
 
+function giornoPrima(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+}
+
 // Controlli che richiedono tutti i veicoli caricati:
 // - targhe: targhe presenti su più colonne, con i giorni in comune. Un solo
 //   giorno è normale (riconsegna e consegna nella stessa data);
-// - nomiUniti: persone scritte in modo diverso e riconosciute come una sola.
+// - nomiUniti: persone scritte in modo diverso e riconosciute come una sola;
+// - proroghe: proroghe allo stesso dipendente con consegna nel corso
+//   dell'anno. Se è stata scritta la data del rinnovo i giorni precedenti
+//   (dal, al) non sono contati. Nessun dubbio se quei giorni sono già in
+//   un'altra colonna della stessa persona con la stessa auto.
 // Restituisce
 // { targhe: [{ targa, indici, verificabile, sovrapposizioni: [{ a, b, dal, al, giorni, stessaPersona }] }],
-//   nomiUniti: [{ chiave, varianti, indici, separati }] }
+//   nomiUniti: [{ chiave, varianti, indici, separati }],
+//   proroghe: [{ indice, consegna, dal, al }] }
 export function controlliIncrociati(esiti, annoImposta, separati = null) {
   const inizioAnno = `${annoImposta}-01-01`;
   const fineAnno = `${annoImposta}-12-31`;
@@ -746,6 +756,8 @@ export function controlliIncrociati(esiti, annoImposta, separati = null) {
     if (!dataConsegna || e.prep.errori.length > 0 || e.prep.nonValidi.includes("dataRestituzione")) return null;
     return { dal: maxData(dataConsegna, inizioAnno), al: minData(dataRestituzione ?? fineAnno, fineAnno) };
   };
+  const stessaPersona = (x, y) =>
+    chiavePersona(x.veicolo.grezzo.nome, separati) === chiavePersona(y.veicolo.grezzo.nome, separati);
 
   const perTarga = new Map();
   const perNome = new Map();
@@ -780,8 +792,7 @@ export function controlliIncrociati(esiti, annoImposta, separati = null) {
             dal,
             al,
             giorni,
-            stessaPersona:
-              chiavePersona(lista[i].veicolo.grezzo.nome, separati) === chiavePersona(lista[j].veicolo.grezzo.nome, separati),
+            stessaPersona: stessaPersona(lista[i], lista[j]),
           });
         }
       }
@@ -805,14 +816,47 @@ export function controlliIncrociati(esiti, annoImposta, separati = null) {
       });
     }
   }
-  return { targhe, nomiUniti };
+
+  const proroghe = [];
+  for (const e of esiti) {
+    const { tipoAssegnazione, dataConsegna: consegna, origConsegna } = e.prep.dati;
+    if (TIPO_ATTO[tipoAssegnazione] !== "PROROGA" || !consegna || consegna <= inizioAnno) continue;
+    if (origConsegna && origConsegna >= consegna) continue;
+    const giaContati = (perTarga.get(normalizzaTarga(e.veicolo.grezzo.targa)) ?? []).some((x) => {
+      const p = x !== e && stessaPersona(x, e) ? periodo(x) : null;
+      return p && p.dal <= p.al && p.dal < consegna;
+    });
+    if (giaContati) continue;
+    proroghe.push({
+      indice: e.indice,
+      consegna,
+      dal: maxData(origConsegna ?? inizioAnno, inizioAnno),
+      al: minData(giornoPrima(consegna), fineAnno),
+    });
+  }
+  return { targhe, nomiUniti, proroghe };
+}
+
+function testoProroga({ consegna, dal, al }) {
+  return (
+    `con consegna il ${dataIt(consegna)} i giorni dal ${dataIt(dal)} al ${dataIt(al)} non sono contati. ` +
+    "Se il dipendente aveva già l'auto va scritta la data in cui l'ha ricevuta, non quella del rinnovo."
+  );
 }
 
 // Riporta sui singoli veicoli l'esito dei controlli tra veicoli: avvisi nel
-// dettaglio e nelle note, giorni in comune per il report.
+// dettaglio e nelle note, giorni in comune e proroghe per il report.
 export function applicaControlliIncrociati(esiti, incroci) {
   const perIndice = new Map(esiti.map((e) => [e.indice, e]));
-  for (const e of esiti) e.sovrapposizioni = [];
+  for (const e of esiti) {
+    e.sovrapposizioni = [];
+    e.proroga = null;
+  }
+  for (const p of incroci.proroghe) {
+    const e = perIndice.get(p.indice);
+    e.proroga = p;
+    e.avvisi.push(`Proroga da verificare: ${testoProroga(p)}`);
+  }
   for (const { sovrapposizioni } of incroci.targhe) {
     for (const s of sovrapposizioni) {
       for (const [mio, altro] of [[s.a, s.b], [s.b, s.a]]) {
@@ -1015,6 +1059,7 @@ export function problemiVeicolo(e) {
     if (e.avvisi.some((a) => a.startsWith(inizio))) cliente(testoVoce);
   }
   for (const a of e.avvisi) if (a.startsWith("Emissioni CO2 da verificare")) cliente(a);
+  if (e.proroga) cliente(`Proroga: ${testoProroga(e.proroga)}`);
   for (const s of e.sovrapposizioni ?? []) {
     const quando = `dal ${dataIt(s.dal)} al ${dataIt(s.al)}, ${s.giorni} giorni`;
     if (s.stessaPersona) studio(`Probabile doppione: stessa auto e stesso dipendente su più colonne (${quando})`);

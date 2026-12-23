@@ -13,7 +13,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `js/config.js` — parametri normativi e flag interpretativi
 - `js/engine.js` — motore di calcolo (funzioni pure, zero DOM)
 - `js/casi-dubbi.js` — casi in cui la norma ammette più letture: calcolo di tutte le letture e spiegazione
-- `test/cases.js` — unica fonte dei 55 casi di test e dell'asserzione automatica
+- `test/cases.js` — unica fonte dei 56 casi di test e dell'asserzione automatica
 - `test/run-tests.js` — runner Node senza dipendenze: `node test/run-tests.js`
 - `test/engine.test.html` — stesso set di casi eseguibile nel browser
 - `data-input/` — i 16 file .xlsx scaricati da aci.it (tabelle ACI 2026), input dell'import
@@ -68,6 +68,13 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   fino a 60 g/km su un'auto non ricaricabile, o diversa da 0 su
   un'elettrica: da verificare (solo se il regime CO2 rileva; le moto sono
   escluse).
+- **Proroghe:** con "Proroga allo stesso dipendente" e una consegna nel
+  corso dell'anno, successiva alla prima concessione, la data scritta è
+  spesso quella del rinnovo e i giorni precedenti non vengono contati. Il
+  calcolo resta fermo ai dati della scheda; la pagina e il report indicano i
+  giorni esclusi e chiedono la data in cui il dipendente ha ricevuto l'auto.
+  Nessuna segnalazione se quei giorni sono già in un'altra colonna della
+  stessa persona con la stessa auto.
 - **Somme addebitate e carburante:** il carburante addebitato al
   dipendente non riduce il fringe benefit (risposta AdE 237/2025 e circ.
   326/1997). Le schede dal 23/12/2026 lo escludono nell'etichetta; con le
@@ -105,7 +112,8 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   o va corretto, chi deve intervenire (cliente o studio). Comprende i file
   e i fogli non letti e i veicoli calcolati con un'ipotesi da confermare
   o con un dato da verificare (somme addebitate o rapporto non indicati,
-  accessori senza descrizione, CO2 impossibile, giorni in comune). I casi dubbi non ci sono: sono una scelta dello studio.
+  accessori senza descrizione, CO2 impossibile, giorni in comune, proroghe
+  con la data del rinnovo). I casi dubbi non ci sono: sono una scelta dello studio.
   Classificazione in `problemiVeicolo` (`js/scheda.js`).
 - **Casi dubbi:** vedi la sezione dedicata. Nella tabella compaiono con
   l'importo più alto e il più basso e, sotto, le letture possibili e il
@@ -125,7 +133,8 @@ proroga e riassegnazione, salvaguardia, fuori elenco, valore normale, uso
 aziendale, date incoerenti, dati mancanti, date incollate come testo,
 assegnatario ripetuto, i casi dubbi, una preassegnazione) con importi
 calcolati a mano e i totali per persona; poi i controlli sui dati
-sbagliati, sui nomi, sulle targhe ripetute e sui file omonimi.
+sbagliati, sui nomi, sulle targhe ripetute, sulle proroghe e sui file
+omonimi.
 
 ## Casi dubbi (nessuna prassi AdE sul D.Lgs. 148/2026)
 

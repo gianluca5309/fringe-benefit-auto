@@ -286,7 +286,7 @@ function rigaTabella(e) {
       <td>${esc(d.nome ?? "—")}</td>
       <td>${esc(modello)}</td>
       <td>${badgeEsito(e)}</td>
-      <td>${periodo}</td>
+      <td>${periodo}${r && e.proroga ? '<div><span class="esito attenzione">Proroga: verificare la consegna</span></div>' : ""}</td>
       <td class="num">${cellaValore(e, "fringeBenefitAnnuoIntero")}</td>
       <td class="num">${cellaValore(e, "fringeBenefitPeriodo", true)}</td>
       <td class="num">${cellaValore(e, "fringeBenefitMensilePeriodo")}</td>
@@ -582,8 +582,8 @@ function avvisiTarghe() {
   }
   if (regolari.length) {
     riquadri.push(`<div class="riquadro info">
-      <h4>Auto passate da un dipendente all'altro</h4>
-      <p>La targa compare più volte ma senza giorni in comune: è regolare.</p>
+      <h4>Targhe presenti più volte, senza giorni in comune</h4>
+      <p>È regolare: l'auto è passata a un altro dipendente, oppure l'anno è diviso in due colonne.</p>
       <ul>${elenco(regolari)}</ul>
     </div>`);
   }

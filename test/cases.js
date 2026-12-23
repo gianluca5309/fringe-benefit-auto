@@ -1348,3 +1348,27 @@ test("T55", "periodo dal 01/01 con consegna il 02/03 -> 305 giorni, 3.489,53", (
     ottenuto: `${r.giorni} giorni, ${r.fringeBenefitPeriodo}; proroga dal ${proroga.input.dataInizioPeriodo}; riassegnazione dal ${riassegnata.input.dataInizioPeriodo}; errore=${dopo.errore}`,
   };
 });
+
+// T56 — proroga compilata bene: consegna del 2023 e rinnovo nel 2026. La
+// consegna precede l'atto, ma con la proroga è normale: nessun avviso. Per
+// gli altri tipi di atto l'avviso resta (T37).
+test("T56", "proroga: consegna del 2023 e rinnovo nel 2026 -> nessun avviso sulle date", () => {
+  const originale = { dataOrdineDatore: null, dataStipulaContratto: "2023-01-10", dataConsegnaAlDipendente: "2023-01-20" };
+  const r = computeFringeBenefit(
+    baseInput({
+      tipoAtto: "PROROGA",
+      co2: 130,
+      dataPrimaImmatricolazione: "2023-01-05",
+      dataStipulaContratto: "2026-07-01",
+      dataConsegnaAlDipendente: "2023-01-20",
+      contrattoOriginario: originale,
+    })
+  );
+  const pass = r.regime === "B" && r.giorni === 365 && r.fringeBenefitPeriodo === 2250 && r.warnings.length === 0;
+  return {
+    pass,
+    instances: [istanza(r)],
+    atteso: "regime=B, 365 giorni, 2250.00, nessun avviso",
+    ottenuto: `regime=${r.regime}, ${r.giorni} giorni, ${r.fringeBenefitPeriodo}, avvisi=${JSON.stringify(r.warnings)}`,
+  };
+});
