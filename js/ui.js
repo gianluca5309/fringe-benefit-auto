@@ -1,15 +1,16 @@
-// js/ui.js — orchestrazione del wizard a 4 passi. Nessun framework, nessuna
+// js/ui.js — orchestrazione del wizard a 3 passi. Nessun framework, nessuna
 // dipendenza esterna. Importa il motore così com'è (nessuna modifica) e i
-// due moduli di supporto di questa fase (aci.js, plate.js).
+// moduli di supporto.
 //
-// I 4 pannelli restano sempre nel DOM (mostrati/nascosti con [hidden]):
+// I 3 pannelli restano sempre nel DOM (mostrati/nascosti con [hidden]):
 // così i valori inseriti non si perdono muovendosi avanti e indietro tra
 // i passi, senza bisogno di un oggetto di stato parallelo per ogni campo.
 
-import { calcolaConCasiDubbi } from "./casi-dubbi.js";
+import { calcolaConCasiDubbi, letturaScelta } from "./casi-dubbi.js";
 import { ANNO_TABELLE_ACI } from "./config.js";
 import { loadAciData, cercaAci, debounce } from "./aci.js";
-import { validaFormatoTarga, lookupPlate } from "./plate.js";
+import { allineaPeriodoAllaConsegna } from "./periodo.js";
+import { messaggioLeggibile } from "./scheda.js";
 
 function $(id) {
   return document.getElementById(id);
@@ -87,10 +88,10 @@ function dataOrNull(el) {
   return el.value ? el.value : null;
 }
 
-// ── Navigazione tra i 4 passi ────────────────────────────────────────────
+// ── Navigazione tra i 3 passi ────────────────────────────────────────────
 
 function mostraStep(n) {
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 3; i++) {
     $(`step-${i}`).hidden = i !== n;
   }
   document.querySelectorAll("#step-indicator li").forEach((li) => {
@@ -98,48 +99,11 @@ function mostraStep(n) {
     li.classList.toggle("attivo", s === n);
     li.classList.toggle("completato", s < n);
   });
-  if (n === 2) assicuraAciCaricato();
+  if (n === 1) assicuraAciCaricato().catch(() => {}); // errore già mostrato
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-// ── STEP 1 — targa ───────────────────────────────────────────────────────
-
-function initStep1() {
-  $("btn-salta-targa").addEventListener("click", () => mostraStep(2));
-
-  $("btn-cerca-targa").addEventListener("click", async () => {
-    const targa = $("targa-input").value;
-    const esito = $("targa-esito");
-
-    if (!validaFormatoTarga(targa)) {
-      esito.innerHTML =
-        '<div class="riquadro errore">Formato targa non valido. Formato atteso: due lettere, tre cifre, due lettere (es. AB123CD). Puoi comunque saltare questo passo e inserire i dati a mano.</div>';
-      return;
-    }
-
-    esito.innerHTML = '<div class="riquadro info">Ricerca in corso…</div>';
-    const dati = await lookupPlate(targa);
-
-    if (!dati) {
-      esito.innerHTML =
-        '<div class="riquadro warning">Nessun veicolo trovato per questa targa (dataset di collaudo). Puoi correggere la targa, saltare il passo o proseguire e inserire i dati a mano al passo successivo.</div>';
-      return;
-    }
-
-    esito.innerHTML = `<div class="riquadro successo">Veicolo trovato: ${escapeHtml(dati.marca)} ${escapeHtml(dati.modello)}. Alcuni campi sono stati precompilati.</div>`;
-
-    $("aci-search").value = `${dati.marca} ${dati.modello}`;
-    $("alimentazione-select").value = dati.alimentazione;
-    aggiornaAiutoAlimentazione();
-    if (dati.co2 !== null && dati.co2 !== undefined) $("co2-input").value = dati.co2;
-    if (dati.dataPrimaImmatricolazione) $("data-immatricolazione").value = dati.dataPrimaImmatricolazione;
-
-    aggiornaStatoAvanti();
-    setTimeout(() => mostraStep(2), 700);
-  });
-}
-
-// ── STEP 2 — valore base ─────────────────────────────────────────────────
+// ── STEP 1 — valore base ─────────────────────────────────────────────────
 
 function assicuraAciCaricato() {
   if (!aciDataPromise) {
@@ -290,7 +254,7 @@ function aggiornaStatoAvanti() {
     valoreOk = Number.isFinite(v) && v > 0 && notaOk;
   }
 
-  $("btn-step2-avanti").disabled = !(alimentazioneOk && valoreOk);
+  $("btn-step1-avanti").disabled = !(alimentazioneOk && valoreOk);
 }
 
 function raccogliValoreBase() {
@@ -321,7 +285,7 @@ function raccogliValoreBase() {
   };
 }
 
-function initStep2() {
+function initStep1() {
   const ricercaConDebounce = debounce(async (query) => {
     if (query.trim().length < 2) {
       renderRisultatiAci([]);
@@ -360,29 +324,30 @@ function initStep2() {
   $("nota-fonte-valore").addEventListener("input", aggiornaStatoAvanti);
   $("alimentazione-select").addEventListener("change", aggiornaStatoAvanti);
 
-  $("btn-step2-indietro").addEventListener("click", () => mostraStep(1));
-  $("btn-step2-avanti").addEventListener("click", () => mostraStep(3));
+  $("btn-step1-avanti").addEventListener("click", () => mostraStep(2));
 
   aggiornaAiutoAlimentazione();
 }
 
-// ── STEP 3 — dati contrattuali ───────────────────────────────────────────
+// ── STEP 2 — dati contrattuali ───────────────────────────────────────────
 
-function initStep3() {
+function initStep2() {
   $("tipo-atto").addEventListener("change", (e) => {
     const mostra = e.target.value === "PROROGA" || e.target.value === "RIASSEGNAZIONE";
     $("blocco-contratto-originario").hidden = !mostra;
   });
 
-  $("btn-step3-indietro").addEventListener("click", () => mostraStep(2));
-  $("btn-step3-calcola").addEventListener("click", () => {
-    const input = raccogliInput();
+  $("btn-step2-indietro").addEventListener("click", () => mostraStep(1));
+  $("btn-step2-calcola").addEventListener("click", () => {
+    const { input, nota, errore } = allineaPeriodoAllaConsegna(raccogliInput());
     if (input.annoImposta !== null && input.annoImposta !== ANNO_TABELLE_ACI) {
       renderAnnoNonGestito(input.annoImposta);
+    } else if (errore) {
+      renderPeriodoNonValido(errore);
     } else {
-      renderRisultato(calcolaConCasiDubbi(input));
+      renderRisultato(calcolaConCasiDubbi(input), nota);
     }
-    mostraStep(4);
+    mostraStep(3);
   });
 }
 
@@ -401,7 +366,6 @@ function raccogliInput() {
   const periodoInizio = dataOrNull($("periodo-inizio"));
 
   return {
-    targa: $("targa-input").value.trim() || null,
     ...base,
     alimentazione: $("alimentazione-select").value || null,
     co2: parseNumOrNull($("co2-input")),
@@ -427,7 +391,7 @@ function raccogliInput() {
   };
 }
 
-// ── STEP 4 — risultato ───────────────────────────────────────────────────
+// ── STEP 3 — risultato ───────────────────────────────────────────────────
 
 function renderAlertAnzianita(annoDecorrenzaIso) {
   const oggi = new Date();
@@ -465,14 +429,29 @@ function renderAnnoNonGestito(anno) {
           ? `Il ${anno} resta regolato dalle norme allora vigenti e non va ricalcolato con queste regole.`
           : `Per il ${anno} servono le tabelle ACI del ${anno}, da caricare nel sito quando vengono pubblicate.`
       }</p>
-      <button type="button" class="primario" id="btn-torna-step3-anno">← Correggi il periodo</button>
+      <button type="button" class="primario" id="btn-correggi-anno">← Correggi il periodo</button>
     </div>`;
-  $("btn-torna-step3-anno").addEventListener("click", () => mostraStep(3));
+  $("btn-correggi-anno").addEventListener("click", () => mostraStep(2));
 }
 
-function renderRisultato(calcolo) {
+function renderPeriodoNonValido(testo) {
+  $("risultato-contenuto").innerHTML = `
+    <div class="riquadro errore non-richiudibile">
+      <h4>Periodo precedente alla consegna</h4>
+      <p>${escapeHtml(testo)}</p>
+      <button type="button" class="primario" id="btn-correggi-periodo">← Correggi le date</button>
+    </div>`;
+  $("btn-correggi-periodo").addEventListener("click", () => mostraStep(2));
+}
+
+// notaPeriodo: testo da mostrare quando il periodo è stato fatto partire
+// dalla consegna.
+function renderRisultato(calcolo, notaPeriodo = null) {
   const el = $("risultato-contenuto");
   const r = calcolo.risultato;
+  const nota = notaPeriodo
+    ? `<div class="riquadro warning"><h4>Periodo calcolato dalla consegna</h4><p>${escapeHtml(notaPeriodo)}</p></div>`
+    : "";
 
   if (r.errors.length > 0) {
     const co2Mancante = r.errors.some((e) => e.startsWith("CO2 mancante"));
@@ -480,45 +459,45 @@ function renderRisultato(calcolo) {
       el.innerHTML = `
         <div class="riquadro errore non-richiudibile">
           <h4>CO2 necessaria per questo calcolo</h4>
-          <p>Questo caso ricade nel regime emissioni (CO2), che le tabelle ACI non riportano per questo veicolo. Torna al passo 2 e inserisci il valore CO2: lo trovi sul libretto di circolazione, secondo quadrante, voce V.7 (g/km).</p>
-          <button type="button" class="primario" id="btn-torna-step2-co2">← Torna al passo 2</button>
+          <p>Questo caso ricade nel regime emissioni (CO2), che le tabelle ACI non riportano per questo veicolo. Torna al passo 1 e inserisci il valore CO2: lo trovi sul libretto di circolazione, secondo quadrante, voce V.7 (g/km).</p>
+          <button type="button" class="primario" id="btn-torna-co2">← Torna al passo 1</button>
         </div>`;
-      $("btn-torna-step2-co2").addEventListener("click", () => mostraStep(2));
+      $("btn-torna-co2").addEventListener("click", () => mostraStep(1));
     } else {
       el.innerHTML = `
         <div class="riquadro errore non-richiudibile">
           <h4>Impossibile completare il calcolo</h4>
-          <ul>${r.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>
+          <ul>${r.errors.map((e) => `<li>${escapeHtml(messaggioLeggibile(e))}</li>`).join("")}</ul>
         </div>
         <div class="azioni" style="border-top:none;padding-top:0;">
-          <button type="button" id="btn-torna-step2-generico">← Rivedi il passo 2 (valore base)</button>
-          <button type="button" id="btn-torna-step3-generico">← Rivedi il passo 3 (dati contrattuali)</button>
+          <button type="button" id="btn-rivedi-valore">← Rivedi il passo 1 (valore base)</button>
+          <button type="button" id="btn-rivedi-dati">← Rivedi il passo 2 (dati contrattuali)</button>
         </div>`;
-      $("btn-torna-step2-generico").addEventListener("click", () => mostraStep(2));
-      $("btn-torna-step3-generico").addEventListener("click", () => mostraStep(3));
+      $("btn-rivedi-valore").addEventListener("click", () => mostraStep(1));
+      $("btn-rivedi-dati").addEventListener("click", () => mostraStep(2));
     }
     return;
   }
 
   const cd = calcolo.casoDubbio;
   if (!cd) {
-    el.innerHTML = htmlSingolo(r);
+    el.innerHTML = nota + htmlSingolo(r);
     return;
   }
 
-  // Caso dubbio: entrambi i valori in alto, la spiegazione sotto e il
-  // dettaglio completo di ogni lettura.
+  // Caso dubbio: il valore più alto e il più basso in vista, la spiegazione
+  // sotto e il dettaglio completo di ogni lettura. La lettura proposta è
+  // quella usata nei totali dalla pagina di importazione.
+  const proposta = letturaScelta(cd);
   const righe = cd.letture
     .map((l) => {
       if (!l.calcolabile) {
         return `<tr><td>${escapeHtml(l.etichetta)}</td><td colspan="5">Non calcolabile: ${escapeHtml(l.motivo)}</td></tr>`;
       }
       const x = l.risultato;
-      const ruolo =
-        cd.prudente === cd.favorevole ? "" : l === cd.prudente ? "prudente" : l === cd.favorevole ? "favorevole" : "";
       const magg = [x.maggiorazione50Applicata ? "+50%" : "", x.maggiorazione5Applicata ? "+5%" : ""].filter(Boolean).join(" e ") || "nessuna";
-      return `<tr>
-        <td>${escapeHtml(l.etichetta)}${ruolo ? ` <span class="esito dubbio">${ruolo}</span>` : ""}</td>
+      return `<tr class="${l === proposta ? "scelta" : ""}">
+        <td>${escapeHtml(l.etichetta)}${l === proposta ? ' <span class="esito dubbio">proposta</span>' : ""}</td>
         <td>${escapeHtml(nomeRegime(x.regime))} · ${formatPercentUi(x.coefficiente)}</td>
         <td>${magg}</td>
         <td class="num">${formatEuro(x.fringeBenefitPeriodo)}</td>
@@ -528,14 +507,14 @@ function renderRisultato(calcolo) {
     })
     .join("");
   const piuCasi = cd.spiegazioni.length > 1;
-  const titolo = piuCasi ? "due punti della norma non chiariti" : cd.spiegazioni[0].titolo;
+  const titolo = piuCasi ? "più punti della norma non chiariti" : cd.spiegazioni[0].titolo;
   const valori = cd.prudente && cd.favorevole && cd.prudente !== cd.favorevole
     ? `<div class="sotto-valori">
-        <div>Lettura prudente: <strong>${formatEuro(cd.prudente.risultato.fringeBenefitPeriodo)}</strong></div>
-        <div>Lettura favorevole: <strong>${formatEuro(cd.favorevole.risultato.fringeBenefitPeriodo)}</strong></div>
+        <div>Importo più alto: <strong>${formatEuro(cd.prudente.risultato.fringeBenefitPeriodo)}</strong></div>
+        <div>Importo più basso: <strong>${formatEuro(cd.favorevole.risultato.fringeBenefitPeriodo)}</strong></div>
       </div>`
     : "";
-  let html = `<div class="riquadro dubbio">
+  let html = `${nota}<div class="riquadro dubbio">
     <h4>Caso dubbio: ${escapeHtml(titolo)}</h4>
     ${valori}
     <table class="letture">
@@ -551,7 +530,7 @@ function renderRisultato(calcolo) {
     <p>La scelta della lettura spetta allo studio. Sotto, il dettaglio completo di ciascuna.</p>
   </div>`;
   for (const l of cd.letture.filter((x) => x.calcolabile)) {
-    html += `<details class="dettaglio-lettura"${l === cd.prudente ? " open" : ""}>
+    html += `<details class="dettaglio-lettura"${l === proposta ? " open" : ""}>
       <summary><strong>${escapeHtml(l.etichetta)}</strong>: ${formatEuro(l.risultato.fringeBenefitPeriodo)}</summary>
       ${htmlSingolo(l.risultato, true)}
     </details>`;
@@ -636,20 +615,16 @@ function htmlSingolo(r, inCasoDubbio = false) {
     </div>`;
   }
 
-  const avvisi = (r.warnings ?? []).filter(
-    (w) =>
-      !inCasoDubbio ||
-      !(w.startsWith("Caso dubbio") || (r.casiDubbi.includes("RIASSEGNAZIONE_ANTE_2020") && w.startsWith("Regime ante-luglio 2020")))
-  );
+  const avvisi = (r.warnings ?? []).filter((w) => !inCasoDubbio || !w.startsWith("Caso dubbio"));
   if (avvisi.length > 0) {
-    html += `<div class="riquadro warning"><h4>Avvisi da verificare manualmente</h4><ul>${avvisi.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`;
+    html += `<div class="riquadro warning"><h4>Avvisi da verificare manualmente</h4><ul>${avvisi.map((w) => `<li>${escapeHtml(messaggioLeggibile(w))}</li>`).join("")}</ul></div>`;
   }
 
   return html;
 }
 
-function initStep4() {
-  $("btn-step4-indietro").addEventListener("click", () => mostraStep(3));
+function initStep3() {
+  $("btn-step3-indietro").addEventListener("click", () => mostraStep(2));
   $("btn-nuovo-calcolo").addEventListener("click", () => window.location.reload());
 }
 
@@ -659,7 +634,6 @@ function init() {
   initStep1();
   initStep2();
   initStep3();
-  initStep4();
   mostraStep(1);
 }
 

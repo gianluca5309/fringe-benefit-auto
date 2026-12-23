@@ -48,12 +48,9 @@
     <div class="griglia-dettaglio" id="riepilogo"></div>
     <div id="avvisi-generali"></div>
     <div class="riquadro dubbio" id="scelta-casi-dubbi" hidden>
-      <h4>Casi dubbi: quale valore usare</h4>
+      <h4>Casi dubbi: quale importo usare</h4>
       <p id="testo-casi-dubbi"></p>
-      <div role="radiogroup" aria-label="Valore da usare nei casi dubbi">
-        <label><input type="radio" name="scelta-dubbi" value="prudente" checked /> Lettura prudente (importo più alto)</label>
-        <label><input type="radio" name="scelta-dubbi" value="favorevole" /> Lettura favorevole (importo più basso)</label>
-      </div>
+      <div id="gruppi-casi-dubbi"></div>
     </div>
     <div class="tabella-scorrevole">
       <table class="riepilogo-veicoli" id="tabella-veicoli">
@@ -80,9 +77,10 @@
       <p class="aiuto">
         La soglia di esenzione si verifica sul totale dei benefit della
         persona (per esempio auto in preassegnazione più auto definitiva).
-        Le righe sono abbinate in base al nome scritto nella scheda. Gli
-        altri benefit del cedolino (buoni, rimborsi utenze) non sono nella
-        scheda: vanno aggiunti al totale.
+        Le righe sono abbinate in base al nome: ordine di nome e cognome,
+        maiuscole, accenti e apostrofi non contano. Gli altri benefit del
+        cedolino (buoni, rimborsi utenze) non sono nella scheda: vanno
+        aggiunti al totale.
       </p>
       <div class="tabella-scorrevole">
         <table class="riepilogo-veicoli" id="tabella-totali-persona">
@@ -101,7 +99,7 @@
     </div>
     <div class="azioni">
       <button type="button" id="btn-altro-file">Aggiungi altri file di questa azienda</button>
-      <button type="button" id="btn-report-problemi">Scarica i veicoli da completare (Excel)</button>
+      <button type="button" id="btn-report-problemi">Scarica i veicoli da completare o verificare (Excel)</button>
       <button type="button" class="primario" id="btn-esporta">Scarica i risultati (Excel)</button>
     </div>
   </section>

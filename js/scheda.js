@@ -114,27 +114,64 @@ function testo(v) {
   return s === "" ? null : s;
 }
 
-// Data dalla cella: numero di serie Excel, oppure testo gg/mm/aaaa
-// (incollato), oppure ISO. Restituisce "YYYY-MM-DD", null se vuota,
-// undefined se non interpretabile.
-function data(v, date1904) {
-  if (v === null || v === undefined || v === "") return null;
-  if (typeof v === "number") return v > 0 ? serialeAData(v, date1904) : undefined;
-  const s = String(v).trim();
-  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  return undefined;
+function dataIt(iso) {
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
 }
 
-// Numero dalla cella: numero, oppure testo con virgola decimale e punto
-// delle migliaia ("1.234,50"). null se vuota, undefined se non numerico.
+// Compone una data ISO solo se esiste nel calendario (31/02 -> undefined).
+function dataEsistente(anno, mese, giorno) {
+  const [y, m, d] = [anno, mese, giorno].map(Number);
+  const x = new Date(Date.UTC(y, m - 1, d));
+  if (x.getUTCFullYear() !== y || x.getUTCMonth() !== m - 1 || x.getUTCDate() !== d) return undefined;
+  return x.toISOString().slice(0, 10);
+}
+
+// Limite inferiore delle date, lo stesso della scheda. Serve per i dati
+// incollati, che la convalida di Excel non controlla: un "2025" incollato in
+// una casella data diventerebbe il 17/07/1905.
+const DATA_MINIMA = "1990-01-01";
+const SERIALE_MASSIMO = 2958465; // 31/12/9999
+
+// Data dalla cella: numero di serie Excel, oppure testo gg/mm/aaaa
+// (incollato), oppure ISO, con o senza ora. Restituisce "YYYY-MM-DD", null
+// se vuota, undefined se non interpretabile, inesistente o fuori dai limiti.
+function data(v, date1904, massima) {
+  if (testo(v) === null) return null;
+  let iso;
+  if (typeof v === "number") {
+    iso = v > 0 && v <= SERIALE_MASSIMO ? serialeAData(v, date1904) : undefined;
+  } else {
+    const s = String(v).trim();
+    let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:\s+\d{1,2}[:.]\d{2}.*)?$/);
+    if (m) iso = dataEsistente(m[3], m[2], m[1]);
+    else {
+      m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+      iso = m ? dataEsistente(m[1], m[2], m[3]) : undefined;
+    }
+  }
+  return iso && iso >= DATA_MINIMA && iso <= massima ? iso : undefined;
+}
+
+// Numero dalla cella: numero, oppure testo all'italiana ("1.234,50",
+// "1.200" = milleduecento) o all'inglese ("1,234.50"): con entrambi i
+// separatori l'ultimo è quello decimale. null se vuota, undefined se non
+// numerico.
 function numero(v) {
-  if (v === null || v === undefined || v === "") return null;
+  if (testo(v) === null) return null;
   if (typeof v === "number") return v;
-  const s = String(v).replace(/[€\s]/g, "");
-  const n = Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
+  if (typeof v !== "string") return undefined;
+  let s = v.replace(/€|euro?/gi, "").replace(/\s/g, "");
+  const virgola = s.lastIndexOf(",");
+  const punto = s.lastIndexOf(".");
+  if (virgola >= 0 && punto >= 0) {
+    s = virgola > punto ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  } else if (virgola >= 0) {
+    s = s.replace(",", ".");
+  } else if (/^[+-]?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
+    s = s.replace(/\./g, "");
+  }
+  const n = s === "" ? NaN : Number(s);
   return Number.isFinite(n) ? n : undefined;
 }
 
@@ -147,6 +184,13 @@ function minData(a, b) {
 }
 
 // ── Lettura della scheda ─────────────────────────────────────────────────
+
+// Campi che dicono che una colonna senza targa è comunque un veicolo: gli
+// altri (rapporto, uso, accessori…) possono essere copiati a vuoto.
+const CAMPI_DEL_VEICOLO = [
+  "marca", "modello", "modelloLibero", "nome", "immatricolazione", "dataAtto", "dataConsegna",
+  "origAtto", "origConsegna", "dataOrdine", "costoAnnuo",
+];
 
 // Riconosce i fogli veicoli (il foglio "Veicoli" ed eventuali copie
 // "Veicoli (2)" create dal cliente per più di 15 veicoli) e il foglio ACI.
@@ -190,6 +234,9 @@ export function leggiScheda(cartella) {
     // Righe: etichetta in colonna B.
     const righe = {};
     let rigaIntestazione = null;
+    // Le schede più recenti chiedono le somme addebitate "escluso il
+    // carburante": con le precedenti va ricordato di verificarlo.
+    let carburanteEscluso = false;
     for (const [ref, v] of foglio.celle) {
       if (colonnaLettere(ref) !== "B" || typeof v !== "string") continue;
       const r = rigaNumero(ref);
@@ -200,6 +247,7 @@ export function leggiScheda(cartella) {
       for (const [chiave, prefisso] of ETICHETTE) {
         if (righe[chiave] === undefined && etichetta.startsWith(prefisso)) {
           righe[chiave] = r;
+          if (chiave === "sommeAddebitate") carburanteEscluso = /carburante/i.test(etichetta);
           break;
         }
       }
@@ -226,8 +274,10 @@ export function leggiScheda(cartella) {
     for (const { lettere, titolo } of colonne) {
       const grezzo = {};
       for (const [chiave] of ETICHETTE) grezzo[chiave] = foglio.celle.get(`${lettere}${righe[chiave]}`) ?? null;
-      if (testo(grezzo.targa) === null) continue; // colonna non usata
-      veicoli.push({ foglio: foglio.nome, colonna: lettere, titolo, grezzo });
+      // Colonna non usata: né targa né altri dati del veicolo. Se manca solo
+      // la targa il veicolo si legge lo stesso e risulta da completare.
+      if (testo(grezzo.targa) === null && CAMPI_DEL_VEICOLO.every((k) => testo(grezzo[k]) === null)) continue;
+      veicoli.push({ foglio: foglio.nome, colonna: lettere, titolo, grezzo, carburanteEscluso, date1904: cartella.date1904 });
     }
   }
 
@@ -244,10 +294,12 @@ export function leggiScheda(cartella) {
 
 // Prepara un veicolo per il calcolo. Restituisce:
 // {
-//   esito: "CALCOLABILE" | "INCOMPLETO" | "SOLO_AZIENDALE" | "VALORE_NORMALE" | "FUORI_PERIODO",
+//   esito: "CALCOLABILE" | "INCOMPLETO" | "ERRORE" | "SOLO_AZIENDALE" | "VALORE_NORMALE" | "FUORI_PERIODO",
 //   dati: valori letti e normalizzati (per la tabella e l'esportazione),
 //   input: input per computeFringeBenefit (solo se CALCOLABILE),
-//   mancanti: [chiavi dei campi obbligatori assenti o non validi],
+//   mancanti: [chiavi dei campi obbligatori assenti],
+//   nonValidi: [chiavi dei campi con un valore non utilizzabile],
+//   errori: [incoerenze tra i dati, da correggere],
 //   avvisi: [testi],
 //   rigaAci: riga del dataset ACI dell'app, se il modello è in elenco,
 //   fuoriElenco: true se il modello non è nelle tabelle ACI,
@@ -263,17 +315,24 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
   const avvisi = [];
   const mancanti = [];
   const nonValidi = [];
+  const errori = [];
 
   const T = (k) => testo(g[k]);
+  // Una restituzione può essere indicata anche oltre l'anno (scadenza del
+  // contratto): il veicolo risulta assegnato fino a fine anno.
   const D = (k) => {
-    const v = data(g[k], d1904);
+    const v = data(g[k], d1904, k === "dataRestituzione" ? "2099-12-31" : `${anno + 1}-12-31`);
     if (v === undefined) nonValidi.push(k);
     return v ?? null;
   };
+  // Importi, km ed emissioni: mai negativi.
   const N = (k) => {
     const v = numero(g[k]);
-    if (v === undefined) nonValidi.push(k);
-    return v ?? null;
+    if (v === undefined || v < 0) {
+      nonValidi.push(k);
+      return null;
+    }
+    return v;
   };
   const richiesto = (k, v) => {
     if (v === null && !nonValidi.includes(k)) mancanti.push(k);
@@ -291,6 +350,7 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
     uso: T("uso"),
   };
 
+  richiesto("targa", dati.targa);
   richiesto("categoria", dati.categoria);
   richiesto("marca", dati.marca);
   richiesto("modello", dati.modello);
@@ -303,11 +363,23 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
     input: null,
     mancanti: [...new Set(mancanti)],
     nonValidi: [...new Set(nonValidi)],
+    errori,
     avvisi,
     rigaAci: null,
     fuoriElenco: false,
     ...extra,
   });
+
+  // Restituzione prima della consegna: quasi sempre l'anno sbagliato. Senza
+  // questo controllo l'auto risulterebbe non assegnata nell'anno.
+  const controllaRestituzione = () => {
+    if (dati.dataConsegna && dati.dataRestituzione && dati.dataRestituzione < dati.dataConsegna) {
+      errori.push(
+        `data di restituzione (${dataIt(dati.dataRestituzione)}) anteriore alla data di consegna ` +
+          `(${dataIt(dati.dataConsegna)}): verificare l'anno.`
+      );
+    }
+  };
 
   // Uso esclusivamente aziendale: nessun fringe benefit se documentato.
   if (dati.uso === "Solo aziendale") {
@@ -336,6 +408,7 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
     }
     dati.sommeAddebitate = N("sommeAddebitate");
     dati.figli = T("figli");
+    controllaRestituzione();
     return risultato("VALORE_NORMALE");
   }
 
@@ -399,6 +472,7 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
   dati.dataAtto = richiesto("dataAtto", D("dataAtto"));
   dati.dataConsegna = richiesto("dataConsegna", D("dataConsegna"));
   dati.dataRestituzione = D("dataRestituzione");
+  controllaRestituzione();
   const conOriginario = tipoAtto === "PROROGA" || tipoAtto === "RIASSEGNAZIONE";
   if (conOriginario) {
     dati.origAtto = richiesto("origAtto", D("origAtto"));
@@ -418,9 +492,15 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
   dati.co2 = N("co2");
   // La scheda non chiede le emissioni per le auto elettriche (sono zero),
   // mentre il motore le richiede quando ricade nel regime CO2.
-  if (dati.co2 === null && alimentazione === "BEV") {
+  if (dati.co2 === null && alimentazione === "BEV" && !nonValidi.includes("co2")) {
     dati.co2 = 0;
     dati.co2Assunta = true;
+  }
+  // Zero è possibile solo per le elettriche: per le altre auto è un dato non
+  // compilato e va chiesto, altrimenti si applicherebbe la fascia più bassa.
+  if (dati.co2 === 0 && alimentazione !== null && alimentazione !== "BEV") {
+    dati.co2 = null;
+    dati.co2Zero = true;
   }
   const accScheda = T("accessori");
   const accessoriNonAci = accScheda === null ? null : ACCESSORI[accScheda] ?? undefined;
@@ -437,8 +517,13 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
   // supera sia la soglia di 1.000 € sia quella di 2.000 €.
   dati.sommeAddebitate = N("sommeAddebitate");
   dati.figli = T("figli");
-  if (dati.sommeAddebitate === null) {
+  if (dati.sommeAddebitate === null && !nonValidi.includes("sommeAddebitate")) {
     avvisi.push("Somme addebitate al dipendente non indicate nella scheda: considerate pari a 0.");
+  }
+  if (dati.sommeAddebitate > 0 && !veicolo.carburanteEscluso) {
+    avvisi.push(
+      "Somme addebitate al dipendente da verificare: non devono comprendere il carburante, che non riduce il fringe benefit."
+    );
   }
   const qualifica = QUALIFICA[dati.rapporto];
   if (!qualifica) avvisi.push("Rapporto con l'azienda non indicato: considerato \"Dipendente\".");
@@ -447,10 +532,16 @@ export function preparaVeicolo(veicolo, scheda, opzioni) {
   if (mancanti.length > 0 || nonValidi.length > 0) {
     return risultato("INCOMPLETO", { rigaAci, fuoriElenco });
   }
+  if (errori.length > 0) return risultato("ERRORE", { rigaAci, fuoriElenco });
   const inizioAnno = `${anno}-01-01`;
   const fineAnno = `${anno}-12-31`;
   if (dati.dataConsegna > fineAnno || (dati.dataRestituzione && dati.dataRestituzione < inizioAnno)) {
-    avvisi.push(`Il veicolo non risulta assegnato nel ${anno}: nessun fringe benefit per l'anno.`);
+    // La scheda chiede solo i veicoli assegnati nell'anno: una data fuori
+    // dall'anno è spesso un anno sbagliato, quindi va confermata.
+    const perche = dati.dataConsegna > fineAnno
+      ? `consegna il ${dataIt(dati.dataConsegna)}`
+      : `restituzione il ${dataIt(dati.dataRestituzione)}`;
+    avvisi.push(`Il veicolo non risulta assegnato nel ${anno} (${perche}): nessun fringe benefit per l'anno. Verificare che la data sia giusta.`);
     return risultato("FUORI_PERIODO", { rigaAci, fuoriElenco });
   }
   const inizio = maxData(dati.dataConsegna, inizioAnno);
@@ -510,18 +601,63 @@ export function verificaSoglie(valore, annoImposta) {
   };
 }
 
+// ── Nomi degli assegnatari ───────────────────────────────────────────────
+
+// Nome come scritto, a meno di maiuscole e spazi.
+function nomeSemplice(nome) {
+  return (testo(nome) ?? "").toLowerCase().replace(/\s+/g, " ");
+}
+
+// Particelle dei cognomi, unite alla parola che segue: "De Luca" = "Deluca",
+// "D'Angelo" = "D Angelo" = "Dangelo".
+const PARTICELLE = new Set([
+  "d", "de", "dei", "del", "dell", "della", "delle", "degli", "di", "da", "dal", "dall", "dalla", "dalle",
+  "la", "le", "li", "lo", "mc", "o",
+]);
+
+// Chiave con cui si riconosce la stessa persona: ignora maiuscole, accenti,
+// apostrofi e ordine di nome e cognome ("Rossi Mario" = "Mario Rossi",
+// "Niccolò" = "NICCOLO'").
+export function chiaveNome(nome) {
+  const parole = nomeSemplice(nome)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’‘`´]/g, (_, i, tutto) => (/^[a-z]/.test(tutto.slice(i + 1)) ? " " : ""))
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  const unite = [];
+  let particella = "";
+  for (const p of parole) {
+    if (PARTICELLE.has(p)) particella += p;
+    else {
+      unite.push(particella + p);
+      particella = "";
+    }
+  }
+  if (particella) unite.push(particella);
+  return unite.sort().join(" ");
+}
+
+// Chiave della persona per i totali. separati: Set di chiaveNome che lo
+// studio ha indicato come persone diverse, da distinguere come scritte.
+export function chiavePersona(nome, separati = null) {
+  const k = chiaveNome(nome);
+  return k && separati?.has(k) ? `=${nomeSemplice(nome)}` : k;
+}
+
 // Totali per assegnatario: la soglia di esenzione si verifica sul totale
 // dei benefit della persona, non sul singolo veicolo (es. auto in
-// preassegnazione e auto definitiva). Raggruppa per nome come scritto nel
-// file (maiuscole e spazi ignorati). Per i casi dubbi usa la lettura
-// scelta ("prudente" o "favorevole").
-// Restituisce Map(chiaveNome -> { nome, indici, veicoli, totale,
-//   daCompletare, soglie }), solo per le persone con almeno un veicolo
-// calcolato.
-export function totaliPerAssegnatario(esiti, annoImposta, scelta) {
+// preassegnazione e auto definitiva). Per i casi dubbi usa le letture
+// scelte (vedi letturaScelta in casi-dubbi.js).
+// Restituisce Map(chiavePersona -> { nome, indici, veicoli, totale,
+//   calcolati, daCompletare, soglie }), solo per le persone con almeno un
+// veicolo calcolato.
+export function totaliPerAssegnatario(esiti, annoImposta, scelte, separati = null) {
   const gruppi = new Map();
   for (const e of esiti) {
-    const k = chiaveNome(e.veicolo.grezzo.nome);
+    const k = chiavePersona(e.veicolo.grezzo.nome, separati);
     if (!k) continue;
     if (!gruppi.has(k)) {
       gruppi.set(k, { nome: testo(e.veicolo.grezzo.nome), indici: [], veicoli: 0, totale: 0, calcolati: 0, daCompletare: 0 });
@@ -531,7 +667,7 @@ export function totaliPerAssegnatario(esiti, annoImposta, scelta) {
     g.veicoli += 1;
     if (e.stato === "CALCOLATO") {
       g.calcolati += 1;
-      g.totale += risultatoUsato(e, scelta).fringeBenefitPeriodo;
+      g.totale += risultatoUsato(e, scelte).fringeBenefitPeriodo;
     } else if (["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato)) {
       g.daCompletare += 1;
     }
@@ -549,26 +685,179 @@ export function totaliPerAssegnatario(esiti, annoImposta, scelta) {
 
 // Risultato del veicolo da usare in tabella, totali e soglie: per i casi
 // dubbi quello della lettura scelta.
-export function risultatoUsato(esito, scelta) {
+export function risultatoUsato(esito, scelte) {
   if (!esito.calcolo) return esito.risultato;
-  return risultatoScelto(esito.calcolo, scelta);
+  return risultatoScelto(esito.calcolo, scelte);
 }
 
-// Avviso per lo stesso assegnatario su più colonne: la soglia di esenzione
-// si verifica sul totale dei benefit della persona, non sul singolo veicolo.
-export function assegnatariRipetuti(veicoli) {
+// Persone presenti su più colonne: la soglia di esenzione si verifica sul
+// totale dei benefit della persona, non sul singolo veicolo.
+export function assegnatariRipetuti(veicoli, separati = null) {
   const conteggio = new Map();
   for (const v of veicoli) {
-    const nome = testo(v.grezzo.nome);
-    if (!nome) continue;
-    const k = nome.toLowerCase().replace(/\s+/g, " ");
-    conteggio.set(k, (conteggio.get(k) ?? 0) + 1);
+    const k = chiavePersona(v.grezzo.nome, separati);
+    if (k) conteggio.set(k, (conteggio.get(k) ?? 0) + 1);
   }
   return new Set([...conteggio].filter(([, n]) => n > 1).map(([k]) => k));
 }
 
-export function chiaveNome(nome) {
-  return (testo(nome) ?? "").toLowerCase().replace(/\s+/g, " ");
+// ── Controlli tra veicoli diversi ────────────────────────────────────────
+
+function normalizzaTarga(targa) {
+  return String(targa ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+// Targhe di una scheda, per riconoscere una nuova versione dello stesso file.
+export function targheScheda(scheda) {
+  return new Set(scheda.veicoli.map((v) => normalizzaTarga(v.grezzo.targa)).filter(Boolean));
+}
+
+// Confronta due schede con lo stesso nome di file. "SOSTITUISCE" se la nuova
+// è una versione aggiornata della vecchia (almeno metà delle targhe in
+// comune, oppure la vecchia era vuota), altrimenti "DIVERSA".
+export function confrontaSchede(vecchia, nuova) {
+  if (vecchia.veicoli.length === 0) return "SOSTITUISCE";
+  const a = targheScheda(vecchia);
+  const b = targheScheda(nuova);
+  const comuni = [...a].filter((t) => b.has(t)).length;
+  return comuni > 0 && comuni * 2 >= Math.min(a.size, b.size) ? "SOSTITUISCE" : "DIVERSA";
+}
+
+function giorniTra(dal, al) {
+  const utc = (iso) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return Date.UTC(y, m - 1, d) / 86400000;
+  };
+  return utc(al) - utc(dal) + 1;
+}
+
+// Controlli che richiedono tutti i veicoli caricati:
+// - targhe: targhe presenti su più colonne, con i giorni in comune. Un solo
+//   giorno è normale (riconsegna e consegna nella stessa data);
+// - nomiUniti: persone scritte in modo diverso e riconosciute come una sola.
+// Restituisce
+// { targhe: [{ targa, indici, verificabile, sovrapposizioni: [{ a, b, dal, al, giorni, stessaPersona }] }],
+//   nomiUniti: [{ chiave, varianti, indici, separati }] }
+export function controlliIncrociati(esiti, annoImposta, separati = null) {
+  const inizioAnno = `${annoImposta}-01-01`;
+  const fineAnno = `${annoImposta}-12-31`;
+  const periodo = (e) => {
+    const { dataConsegna, dataRestituzione } = e.prep.dati;
+    if (!dataConsegna || e.prep.errori.length > 0 || e.prep.nonValidi.includes("dataRestituzione")) return null;
+    return { dal: maxData(dataConsegna, inizioAnno), al: minData(dataRestituzione ?? fineAnno, fineAnno) };
+  };
+
+  const perTarga = new Map();
+  const perNome = new Map();
+  for (const e of esiti) {
+    const targa = normalizzaTarga(e.veicolo.grezzo.targa);
+    if (targa) perTarga.set(targa, [...(perTarga.get(targa) ?? []), e]);
+    const nome = chiaveNome(e.veicolo.grezzo.nome);
+    if (nome) perNome.set(nome, [...(perNome.get(nome) ?? []), e]);
+  }
+
+  const targhe = [];
+  for (const [targa, lista] of perTarga) {
+    if (lista.length < 2) continue;
+    const sovrapposizioni = [];
+    let verificabile = true;
+    for (let i = 0; i < lista.length; i++) {
+      const p = periodo(lista[i]);
+      if (!p) {
+        if (lista[i].stato !== "SOLO_AZIENDALE") verificabile = false;
+        continue;
+      }
+      for (let j = i + 1; j < lista.length; j++) {
+        const q = periodo(lista[j]);
+        if (!q) continue;
+        const dal = maxData(p.dal, q.dal);
+        const al = minData(p.al, q.al);
+        const giorni = dal <= al ? giorniTra(dal, al) : 0;
+        if (giorni > 1) {
+          sovrapposizioni.push({
+            a: lista[i].indice,
+            b: lista[j].indice,
+            dal,
+            al,
+            giorni,
+            stessaPersona:
+              chiavePersona(lista[i].veicolo.grezzo.nome, separati) === chiavePersona(lista[j].veicolo.grezzo.nome, separati),
+          });
+        }
+      }
+    }
+    targhe.push({ targa, indici: lista.map((e) => e.indice), verificabile, sovrapposizioni });
+  }
+
+  const nomiUniti = [];
+  for (const [chiave, lista] of perNome) {
+    const varianti = new Map();
+    for (const e of lista) {
+      const semplice = nomeSemplice(e.veicolo.grezzo.nome);
+      if (!varianti.has(semplice)) varianti.set(semplice, testo(e.veicolo.grezzo.nome));
+    }
+    if (varianti.size > 1) {
+      nomiUniti.push({
+        chiave,
+        varianti: [...varianti.values()],
+        indici: lista.map((e) => e.indice),
+        separati: separati?.has(chiave) ?? false,
+      });
+    }
+  }
+  return { targhe, nomiUniti };
+}
+
+// Riporta sui singoli veicoli l'esito dei controlli tra veicoli: avvisi nel
+// dettaglio e nelle note, giorni in comune per il report.
+export function applicaControlliIncrociati(esiti, incroci) {
+  const perIndice = new Map(esiti.map((e) => [e.indice, e]));
+  for (const e of esiti) e.sovrapposizioni = [];
+  for (const { sovrapposizioni } of incroci.targhe) {
+    for (const s of sovrapposizioni) {
+      for (const [mio, altro] of [[s.a, s.b], [s.b, s.a]]) {
+        const e = perIndice.get(mio);
+        const altroNome = testo(perIndice.get(altro).veicolo.grezzo.nome) ?? "un altro assegnatario";
+        e.sovrapposizioni.push({ ...s, altroNome });
+        const quando = `dal ${dataIt(s.dal)} al ${dataIt(s.al)} (${s.giorni} giorni)`;
+        e.avvisi.push(
+          s.stessaPersona
+            ? `Probabile doppione: la stessa auto compare più volte per lo stesso dipendente, ${quando}.`
+            : `Stessa targa assegnata anche a ${altroNome} ${quando}: quei giorni sono contati per entrambi, correggere le date.`
+        );
+      }
+    }
+  }
+  for (const n of incroci.nomiUniti) {
+    for (const i of n.indici) {
+      perIndice.get(i).avvisi.push(
+        n.separati
+          ? `Nome scritto in modi diversi (${n.varianti.join(", ")}): tenuti separati come persone diverse.`
+          : `Nome scritto in modi diversi (${n.varianti.join(", ")}): veicoli sommati come stessa persona, verificare che lo sia.`
+      );
+    }
+  }
+}
+
+// Emissioni CO2 impossibili per il tipo di auto (punto V.7 copiato male):
+// nessuna auto termica o ibrida non ricaricabile scende a 60 g/km, soglia
+// sotto la quale il regime CO2 applica la percentuale più bassa. Moto e
+// scooter invece possono. Restituisce il testo dell'avviso, o null.
+const CO2_MINIMA_NON_RICARICABILI = 60;
+const CATEGORIA_MOTO = "Motociclo o ciclomotore";
+
+export function co2DaVerificare(alimentazione, co2, moto = false) {
+  if (co2 === null || co2 === undefined) return null;
+  if (alimentazione === "BEV") {
+    return co2 > 0
+      ? `Emissioni CO2 da verificare: ${co2} g/km su un'auto elettrica, che non ne ha. Controllare anche il modello scelto.`
+      : null;
+  }
+  if (!moto && ["ICE", "HEV_MHEV"].includes(alimentazione) && co2 <= CO2_MINIMA_NON_RICARICABILI) {
+    const tipo = alimentazione === "ICE" ? "a benzina, diesel o gas" : "ibrida non ricaricabile";
+    return `Emissioni CO2 da verificare: ${co2} g/km è troppo basso per un'auto ${tipo}. Controllare il campo V.7 del libretto.`;
+  }
+  return null;
 }
 
 // Valuta un veicolo della scheda: prepara l'input e, quando possibile,
@@ -580,12 +869,12 @@ export function chiaveNome(nome) {
 export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   let prep = preparaVeicolo(veicolo, scheda, opzioni);
   const avvisi = [...prep.avvisi];
-  if (opzioni.ripetuti?.has(chiaveNome(veicolo.grezzo.nome))) {
+  if (opzioni.ripetuti?.has(chiavePersona(veicolo.grezzo.nome, opzioni.separati))) {
     avvisi.push(
       "Lo stesso assegnatario compare più volte nelle schede caricate (anche in file diversi): le soglie di esenzione sono verificate sul totale dei suoi veicoli (tabella «Dipendenti con più veicoli»)."
     );
   }
-  const esito = { indice, veicolo, prep, stato: prep.esito, risultato: null, avvisi, errori: [] };
+  const esito = { indice, veicolo, prep, stato: prep.esito, risultato: null, avvisi, errori: [...prep.errori] };
   if (prep.esito !== "CALCOLABILE") return esito;
 
   const calcolo = calcolaConCasiDubbi(prep.input);
@@ -600,12 +889,18 @@ export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   if (r.regime === "B" && prep.dati.co2Assunta) {
     avvisi.push("Auto elettrica nel regime CO2: emissioni considerate pari a 0 g/km.");
   }
+  const letture = calcolo.casoDubbio?.letture ?? [];
+  if (r.regime === "B" || letture.some((l) => l.risultato.regime === "B")) {
+    const dubbiaCo2 = co2DaVerificare(prep.dati.alimentazione, prep.dati.co2, prep.dati.categoria === CATEGORIA_MOTO);
+    if (dubbiaCo2) avvisi.push(dubbiaCo2);
+  }
+  if (letture.some((l) => !l.calcolabile)) {
+    avvisi.push("Emissioni CO2 mancanti: servono per calcolare tutte le letture del caso dubbio (libretto, campo V.7).");
+  }
   // Nei casi dubbi la spiegazione e le letture si mostrano a parte: qui si
   // tolgono gli avvisi del motore che le ripeterebbero.
-  const codici = calcolo.casoDubbio?.codici ?? [];
   for (const w of r.warnings) {
-    if (codici.length && w.startsWith("Caso dubbio")) continue;
-    if (codici.includes("RIASSEGNAZIONE_ANTE_2020") && w.startsWith("Regime ante-luglio 2020")) continue;
+    if (calcolo.casoDubbio && w.startsWith("Caso dubbio")) continue;
     avvisi.push(messaggioLeggibile(w));
   }
   return { ...esito, stato: "CALCOLATO", risultato: r, calcolo };
@@ -621,6 +916,9 @@ const NOMI_TECNICI = [
   ["dataOrdineDatore", "data dell'ordine"],
   ["dataInizioPeriodo", "inizio del periodo"],
   ["dataFinePeriodo", "fine del periodo"],
+  ["sommeTrattenute", "somme trattenute al dipendente"],
+  ["altriFringeBenefitAnno", "altri fringe benefit nell'anno"],
+  ["co2 non valida", "CO2 non valida"],
 ];
 
 export function messaggioLeggibile(testoMotore) {
@@ -646,7 +944,29 @@ const DA_CONFERMARE = [
     "Rapporto con l'azienda non indicato",
     "Rapporto con l'azienda non indicato: considerato «Dipendente», da confermare",
   ],
+  [
+    "Somme addebitate al dipendente da verificare",
+    "Somme addebitate al dipendente: confermare che non comprendano il carburante",
+  ],
+  [
+    "Emissioni CO2 mancanti",
+    "Manca: Emissioni CO2, libretto campo V.7 (serve per calcolare entrambi i valori del caso dubbio)",
+  ],
 ];
+
+const CAMPI_DATA = new Set([
+  "immatricolazione", "dataAtto", "dataConsegna", "dataRestituzione", "origAtto", "origConsegna", "dataOrdine",
+]);
+
+// Valore non valido come lo vede il cliente nella scheda: le date sono
+// memorizzate come numeri di serie.
+export function valoreScritto(veicolo, campo) {
+  const v = veicolo.grezzo[campo];
+  if (CAMPI_DATA.has(campo) && typeof v === "number" && v > 0 && v <= SERIALE_MASSIMO) {
+    return dataIt(serialeAData(v, veicolo.date1904));
+  }
+  return (typeof v === "number" ? String(v).replace(".", ",") : String(v ?? "").trim()).slice(0, 40);
+}
 
 // Cosa manca o va corretto per un veicolo, e chi deve intervenire
 // (il cliente nella scheda, oppure lo studio). Restituisce null se il
@@ -654,18 +974,20 @@ const DA_CONFERMARE = [
 // scelta dello studio, non un dato mancante.
 // { situazione, voci: [{ testo, chi: "Cliente" | "Studio" }], chi }
 export function problemiVeicolo(e) {
-  if (e.stato === "FUORI_PERIODO") return null;
   const voci = [];
   const cliente = (testo) => voci.push({ testo, chi: "Cliente" });
   const studio = (testo) => voci.push({ testo, chi: "Studio" });
   const { mancanti = [], nonValidi = [], dati } = e.prep;
 
-  for (const k of mancanti) if (k !== "costoKmManuale") cliente(`Manca: ${NOMI_CAMPI[k] ?? k}`);
+  for (const k of mancanti) {
+    if (k === "costoKmManuale") continue;
+    cliente(`Manca: ${NOMI_CAMPI[k] ?? k}${k === "co2" && dati.co2Zero ? " (nella scheda è scritto 0)" : ""}`);
+  }
   for (const k of nonValidi) {
     cliente(
       k === "modello"
         ? "Modello e versione: voce non riconosciuta, riselezionarla dal menu della scheda"
-        : `Valore non valido: ${NOMI_CAMPI[k] ?? k}`
+        : `Valore non valido: ${NOMI_CAMPI[k] ?? k} (nella scheda: «${valoreScritto(e.veicolo, k)}»)`
     );
   }
   for (const x of e.errori) cliente(`Da correggere: ${x}`);
@@ -679,11 +1001,24 @@ export function problemiVeicolo(e) {
         : "Veicolo escluso dal forfait ACI (autocarro o altra categoria): valore normale da calcolare a parte"
     );
   }
+  if (e.stato === "FUORI_PERIODO") {
+    const date = [
+      `consegna ${dataIt(dati.dataConsegna)}`,
+      dati.dataRestituzione ? `restituzione ${dataIt(dati.dataRestituzione)}` : "",
+    ].filter(Boolean).join(", ");
+    cliente(`Con queste date l'auto non risulta assegnata nell'anno (${date}): confermare che l'anno sia giusto`);
+  }
   if (e.stato === "SOLO_AZIENDALE" && dati.usoDocumentato === "No") {
     cliente("Uso solo aziendale dichiarato ma non documentato: senza documentazione il fringe benefit va calcolato");
   }
   for (const [inizio, testoVoce] of DA_CONFERMARE) {
     if (e.avvisi.some((a) => a.startsWith(inizio))) cliente(testoVoce);
+  }
+  for (const a of e.avvisi) if (a.startsWith("Emissioni CO2 da verificare")) cliente(a);
+  for (const s of e.sovrapposizioni ?? []) {
+    const quando = `dal ${dataIt(s.dal)} al ${dataIt(s.al)}, ${s.giorni} giorni`;
+    if (s.stessaPersona) studio(`Probabile doppione: stessa auto e stesso dipendente su più colonne (${quando})`);
+    else cliente(`Stessa targa assegnata anche a ${s.altroNome} negli stessi giorni (${quando}): correggere consegna o restituzione`);
   }
   if (voci.length === 0) return null;
 
@@ -691,10 +1026,14 @@ export function problemiVeicolo(e) {
   if (e.stato === "ERRORE") situazione = "Dati da correggere";
   else if (e.stato === "VALORE_NORMALE") situazione = "Valore normale: calcolo a parte";
   else if (e.stato === "SOLO_AZIENDALE") situazione = "Uso solo aziendale da documentare";
+  else if (e.stato === "FUORI_PERIODO") situazione = "Non assegnato nell'anno: date da confermare";
   else if (e.stato === "CALCOLATO") situazione = "Calcolato, con dati da confermare";
   else if (e.prep.fuoriElenco && mancanti.length === 1 && mancanti[0] === "costoKmManuale" && nonValidi.length === 0) {
     situazione = "Modello fuori elenco ACI";
-  } else situazione = "Dati mancanti";
+  } else {
+    const senzaCosto = mancanti.filter((k) => k !== "costoKmManuale");
+    situazione = !nonValidi.length ? "Dati mancanti" : senzaCosto.length ? "Dati mancanti e non validi" : "Valori non validi";
+  }
 
   const chi = [...new Set(voci.map((v) => v.chi))];
   return { situazione, voci, chi: chi.length > 1 ? "Cliente e studio" : chi[0] };

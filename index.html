@@ -19,39 +19,14 @@
   </header>
 
   <ol class="step-indicator" id="step-indicator">
-    <li data-step="1"><span class="num">1</span>Targa</li>
-    <li data-step="2"><span class="num">2</span>Valore base</li>
-    <li data-step="3"><span class="num">3</span>Dati contrattuali</li>
-    <li data-step="4"><span class="num">4</span>Risultato</li>
+    <li data-step="1"><span class="num">1</span>Valore base</li>
+    <li data-step="2"><span class="num">2</span>Dati contrattuali</li>
+    <li data-step="3"><span class="num">3</span>Risultato</li>
   </ol>
 
-  <!-- ══════════════════════════ STEP 1 — TARGA ══════════════════════════ -->
+  <!-- ══════════════════════ STEP 1 — VALORE BASE ══════════════════════ -->
   <section class="step-panel" id="step-1">
-    <h2>Passo 1 — Targa (facoltativo)</h2>
-    <p class="aiuto">
-      Se inserisci una targa valida, alcuni dati del veicolo verranno
-      precompilati. Puoi anche saltare questo passo e inserire tutto a
-      mano.
-    </p>
-
-    <div class="riga-campi">
-      <div class="campo" style="max-width: 220px;">
-        <label for="targa-input">Targa</label>
-        <input type="text" id="targa-input" placeholder="AB123CD" maxlength="10" autocomplete="off" />
-      </div>
-    </div>
-
-    <div id="targa-esito" aria-live="polite"></div>
-
-    <div class="azioni">
-      <button type="button" class="link" id="btn-salta-targa">Salta, inserisco a mano →</button>
-      <button type="button" class="primario" id="btn-cerca-targa">Cerca targa</button>
-    </div>
-  </section>
-
-  <!-- ══════════════════════ STEP 2 — VALORE BASE ══════════════════════ -->
-  <section class="step-panel" id="step-2" hidden>
-    <h2>Passo 2 — Valore base del veicolo</h2>
+    <h2>Passo 1 — Valore base del veicolo</h2>
 
     <div class="aci-primaria">
       <div class="etichetta-primaria">Ricerca tabelle ACI (modalità standard)</div>
@@ -135,15 +110,14 @@
       passo successivo.
     </div>
 
-    <div class="azioni">
-      <button type="button" id="btn-step2-indietro">← Indietro</button>
-      <button type="button" class="primario" id="btn-step2-avanti" disabled>Avanti →</button>
+    <div class="azioni azioni-destra">
+      <button type="button" class="primario" id="btn-step1-avanti" disabled>Avanti →</button>
     </div>
   </section>
 
-  <!-- ══════════════════ STEP 3 — DATI CONTRATTUALI ══════════════════ -->
-  <section class="step-panel" id="step-3" hidden>
-    <h2>Passo 3 — Dati contrattuali</h2>
+  <!-- ══════════════════ STEP 2 — DATI CONTRATTUALI ══════════════════ -->
+  <section class="step-panel" id="step-2" hidden>
+    <h2>Passo 2 — Dati contrattuali</h2>
 
     <fieldset>
       <legend>Date del veicolo e del contratto in esame</legend>
@@ -215,7 +189,7 @@
           <input type="date" id="periodo-fine" min="2026-01-01" max="2026-12-31" />
         </div>
       </div>
-      <p class="aiuto">Solo periodi del 2026: il calcolatore contiene le tabelle ACI e le regole del 2026. L'anno d'imposta viene ricavato dalla data di inizio periodo.</p>
+      <p class="aiuto">Solo periodi del 2026: il calcolatore contiene le tabelle ACI e le regole del 2026. L'anno d'imposta viene ricavato dalla data di inizio periodo. Se il periodo inizia prima della consegna, i giorni si contano dalla consegna.</p>
     </fieldset>
 
     <fieldset>
@@ -249,6 +223,7 @@
         <div class="campo">
           <label for="somme-trattenute">Somme trattenute al dipendente (€)</label>
           <input type="number" id="somme-trattenute" min="0" step="0.01" value="0" />
+          <div class="aiuto">Per l'uso privato dell'auto, escluso il carburante: quello addebitato non riduce il fringe benefit.</div>
         </div>
         <div class="campo">
           <label for="altri-fringe-benefit">Altri fringe benefit nell'anno (€)</label>
@@ -276,17 +251,17 @@
     </fieldset>
 
     <div class="azioni">
-      <button type="button" id="btn-step3-indietro">← Indietro</button>
-      <button type="button" class="primario" id="btn-step3-calcola">Calcola →</button>
+      <button type="button" id="btn-step2-indietro">← Indietro</button>
+      <button type="button" class="primario" id="btn-step2-calcola">Calcola →</button>
     </div>
   </section>
 
-  <!-- ══════════════════════════ STEP 4 — RISULTATO ══════════════════════════ -->
-  <section class="step-panel" id="step-4" hidden>
-    <h2>Passo 4 — Risultato</h2>
+  <!-- ══════════════════════════ STEP 3 — RISULTATO ══════════════════════════ -->
+  <section class="step-panel" id="step-3" hidden>
+    <h2>Passo 3 — Risultato</h2>
     <div id="risultato-contenuto"></div>
     <div class="azioni">
-      <button type="button" id="btn-step4-indietro">← Torna ai dati contrattuali</button>
+      <button type="button" id="btn-step3-indietro">← Torna ai dati contrattuali</button>
       <button type="button" id="btn-nuovo-calcolo">Nuovo calcolo</button>
     </div>
   </section>

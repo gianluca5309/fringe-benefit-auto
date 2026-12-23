@@ -13,16 +13,16 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `js/config.js` — parametri normativi e flag interpretativi
 - `js/engine.js` — motore di calcolo (funzioni pure, zero DOM)
 - `js/casi-dubbi.js` — casi in cui la norma ammette più letture: calcolo di tutte le letture e spiegazione
-- `test/cases.js` — unica fonte dei 48 casi di test e dell'asserzione automatica
+- `test/cases.js` — unica fonte dei 55 casi di test e dell'asserzione automatica
 - `test/run-tests.js` — runner Node senza dipendenze: `node test/run-tests.js`
 - `test/engine.test.html` — stesso set di casi eseguibile nel browser
 - `data-input/` — i 16 file .xlsx scaricati da aci.it (tabelle ACI 2026), input dell'import
 - `tools/import-aci.js` — script di import una tantum: `data-input/*.xlsx` -> `data/aci-2026.json`
 - `data/aci-2026.json` — dataset ACI reale (5.130 righe), usato dalla ricerca ACI in Fase 2B
 - `js/aci.js` — ricerca fuzzy sul dataset ACI (marca+modello, con debounce)
-- `js/plate.js` — validazione formato targa italiana e lookup mock (5 veicoli di collaudo)
-- `js/ui.js` — orchestrazione del wizard a 4 passi (calcolo tramite `calcolaConCasiDubbi`)
-- `index.html` — struttura dei 4 passi (targa, valore base, dati contrattuali, risultato)
+- `js/periodo.js` — calcolatore manuale: il periodo parte dalla consegna se indicato prima
+- `js/ui.js` — orchestrazione del wizard a 3 passi (calcolo tramite `calcolaConCasiDubbi`)
+- `index.html` — struttura dei 3 passi (valore base, dati contrattuali, risultato)
 - `css/style.css` — stile dello strumento (zero framework, zero CDN)
 - `package.json` — `"type": "module"`; `xlsx` come dev dependency solo per `tools/import-aci.js` (vedi sotto)
 - `importa.html` + `js/importa-ui.js` — pagina "Importa la scheda compilata dal cliente" (calcolo di tutti i veicoli di una scheda)
@@ -53,42 +53,65 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   documentato, altrimenti da verificare), autocarri, altre categorie e uso
   solo privato (valore normale: segnalati per il calcolo manuale, con i
   costi e i km forniti dal cliente).
-- **Dati mancanti:** i dati che determinano regime e valore (modello,
-  date, tipo di assegnazione, accessori, data dell'ordine per le consegne
-  del 2025, CO2 nel regime CO2) bloccano il calcolo del veicolo e sono
-  elencati. Le somme addebitate mancanti non lo bloccano: valgono 0, con
-  avviso esplicito.
+- **Dati mancanti:** i dati che determinano regime e valore (targa,
+  modello, date, tipo di assegnazione, accessori, data dell'ordine per le
+  consegne del 2025, CO2 nel regime CO2) bloccano il calcolo del veicolo e
+  sono elencati. Le somme addebitate mancanti non lo bloccano: valgono 0,
+  con avviso esplicito. Una colonna compilata senza targa si legge lo
+  stesso e risulta da completare.
+- **Dati sbagliati o incollati:** la convalida di Excel non controlla i
+  valori incollati. Restituzione prima della consegna: errore. Date
+  inesistenti, fuori dai limiti della scheda (dal 1990) o numeri negativi:
+  valore non valido, da correggere. Numeri scritti come testo: "1.200" e
+  "1.200,00 €" valgono 1200. Date che lasciano il veicolo fuori dall'anno:
+  da confermare. CO2 pari a 0 su un'auto non elettrica: dato mancante; CO2
+  fino a 60 g/km su un'auto non ricaricabile, o diversa da 0 su
+  un'elettrica: da verificare (solo se il regime CO2 rileva; le moto sono
+  escluse).
+- **Somme addebitate e carburante:** il carburante addebitato al
+  dipendente non riduce il fringe benefit (risposta AdE 237/2025 e circ.
+  326/1997). Le schede dal 23/12/2026 lo escludono nell'etichetta; con le
+  precedenti, se c'è un importo, la pagina ricorda di verificarlo.
 - **Soglie di esenzione:** per ogni veicolo la pagina indica se il valore
   del periodo supera 1.000 € e se supera 2.000 € (soglie dell'anno da
   `SOGLIE_ESENZIONE`). Se la stessa persona ha più veicoli nell'anno (per
   esempio auto in preassegnazione e auto definitiva) le soglie si
   verificano sul totale della persona, mostrato anche nella tabella
-  "Dipendenti con più veicoli" (abbinamento per nome come scritto nella
-  scheda). "Figli a carico" nella scheda è facoltativo e solo
+  "Dipendenti con più veicoli". L'abbinamento è per nome e ignora ordine
+  di nome e cognome, maiuscole, accenti e apostrofi (`chiaveNome`): i nomi
+  scritti in modo diverso e uniti sono elencati in un avviso, da cui si
+  possono tenere separati se sono persone diverse. "Figli a carico" nella scheda è facoltativo e solo
   informativo; gli altri benefit del dipendente non si raccolgono nella
   scheda (si verificano con i dati del cedolino), quindi al motore si
   passa `altriFringeBenefitAnno: 0`.
 - **Più file insieme:** si possono caricare più schede in una volta (o
   aggiungerle in seguito); tutte valgono come una sola azienda, perché la
   scheda non contiene la ragione sociale. I totali per dipendente e le
-  soglie sommano i veicoli di tutti i file (abbinamento per nome); le
-  targhe presenti più volte sono segnalate (normale se l'auto è passata da
-  un dipendente all'altro, altrimenti doppione). Un file illeggibile o di
-  un altro anno resta nell'elenco con il motivo, senza bloccare gli altri;
-  un file con lo stesso nome sostituisce il precedente. Il CSV ha la
-  colonna "File". Per un'altra azienda si svuota l'elenco.
+  soglie sommano i veicoli di tutti i file. Un file illeggibile o di un
+  altro anno resta nell'elenco con il motivo, senza bloccare gli altri. Un
+  file con lo stesso nome di uno già caricato lo sostituisce solo se è una
+  nuova versione della stessa scheda (almeno metà delle targhe in comune,
+  `confrontaSchede`), con un messaggio che lo dice; altrimenti restano
+  entrambi e il secondo diventa "nome.xlsx (2° file)". Il CSV ha la colonna
+  "File". Per un'altra azienda si svuota l'elenco.
+- **Targhe presenti più volte:** la pagina confronta i periodi. Con giorni
+  in comune segnala la stessa auto assegnata a due persone, o un probabile
+  doppione se la persona è la stessa, e indica i giorni; senza giorni in
+  comune (o con il solo giorno del passaggio) è un normale cambio di
+  assegnatario.
 - **Report dei veicoli da completare:** il pulsante "Scarica i veicoli da
-  completare" produce un vero file .xlsx (scritto da `js/xlsx-writer.js`,
+  completare o verificare" produce un vero file .xlsx (scritto da `js/xlsx-writer.js`,
   senza librerie) con i soli veicoli da sistemare: situazione, cosa manca
   o va corretto, chi deve intervenire (cliente o studio). Comprende i file
   e i fogli non letti e i veicoli calcolati con un'ipotesi da confermare
-  (somme addebitate o rapporto non indicati, accessori senza
-  descrizione). I casi dubbi non ci sono: sono una scelta dello studio.
+  o con un dato da verificare (somme addebitate o rapporto non indicati,
+  accessori senza descrizione, CO2 impossibile, giorni in comune). I casi dubbi non ci sono: sono una scelta dello studio.
   Classificazione in `problemiVeicolo` (`js/scheda.js`).
 - **Casi dubbi:** vedi la sezione dedicata. Nella tabella compaiono con
-  entrambi i valori (prudente e favorevole) e, sotto, le letture possibili
-  e il perché del dubbio. Un'impostazione sopra la tabella decide quale
-  valore entra nei totali, nelle soglie e nel CSV (default: prudente).
+  l'importo più alto e il più basso e, sotto, le letture possibili e il
+  perché del dubbio. Un'impostazione sopra la tabella, separata per ogni
+  tipo di caso, decide quale importo entra nei totali, nelle soglie e nel
+  CSV.
 - **Anno:** la pagina accetta solo schede del 2026 (anno delle tabelle ACI
   caricate, `ANNO_TABELLE_ACI`).
 - **Auto elettriche nel regime CO2:** la scheda non chiede le emissioni;
@@ -100,27 +123,40 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
 `test/scheda.test.js` verifica 27 veicoli di prova (tutti i regimi,
 proroga e riassegnazione, salvaguardia, fuori elenco, valore normale, uso
 aziendale, date incoerenti, dati mancanti, date incollate come testo,
-assegnatario ripetuto, i due casi dubbi, una preassegnazione) con importi
-calcolati a mano e i totali per persona.
+assegnatario ripetuto, i casi dubbi, una preassegnazione) con importi
+calcolati a mano e i totali per persona; poi i controlli sui dati
+sbagliati, sui nomi, sulle targhe ripetute e sui file omonimi.
 
 ## Casi dubbi (nessuna prassi AdE sul D.Lgs. 148/2026)
 
-Il motore riconosce due situazioni in cui la norma ammette più letture e
-le segnala in `casiDubbi`; `js/casi-dubbi.js` ricalcola il veicolo con
-tutte le letture e indica la prudente (importo più alto) e la favorevole
-(importo più basso). Le pagine mostrano sempre entrambi i valori: la
-scelta spetta allo studio.
+Il motore riconosce quattro situazioni in cui la norma ammette più letture
+e le segnala in `casiDubbi`; `js/casi-dubbi.js` ricalcola il veicolo con
+tutte le letture. Le pagine mostrano sempre tutti gli importi: la scelta
+spetta allo studio, separata per ogni tipo di caso (un'auto può ricadere in
+più casi insieme). Nei totali entra, salvo scelta diversa
+(`SCELTE_DEFAULT`), l'importo indicato in tabella.
 
-| Caso | Letture | Opzione del motore |
-|---|---|---|
-| Contratto stipulato entro il 30/06/2020, auto riassegnata ad altro dipendente (`RIASSEGNAZIONE_ANTE_2020`) | il 30% segue il veicolo / la riassegnazione è un nuovo contratto | `letturaRiassegnazioneAnte2020`: `CONTINUITA` (default) / `NUOVO_CONTRATTO` |
-| Auto immatricolata prima del 01/07/2020 che per date ricade nel regime CO2 (`IMMATRICOLATA_ANTE_07_2020`) | regime CO2 / regime per alimentazione (terza lettura, valore normale, non calcolata) | `letturaImmatricolateAnte2020`: `CO2` (default) / `ALIMENTAZIONE` |
+| Caso | Letture | Nei totali | Opzione del motore |
+|---|---|---|---|
+| Auto ordinata entro il 31/12/2024 con immatricolazione, contratto e consegna nel 2025, elettrica, plug-in o termica oltre 190 g/km (`SALVAGUARDIA_2025`) | percentuali per alimentazione se più basse (circ. AdE 10/E/2025) / percentuali CO2 (comma 48-bis alla lettera) | circolare (più basso) | `letturaSalvaguardia2025`: `ALIMENTAZIONE` (default) / `CO2` |
+| Contratto stipulato entro il 30/06/2020, auto poi riassegnata ad altro dipendente (`RIASSEGNAZIONE_ANTE_2020`) | il 30% segue il veicolo / la riassegnazione è un nuovo contratto | più alto | `letturaRiassegnazioneAnte2020`: `CONTINUITA` (default) / `NUOVO_CONTRATTO` |
+| Auto immatricolata prima del 01/07/2020 che per date ricade nel regime CO2 (`IMMATRICOLATA_ANTE_07_2020`) | regime CO2 / regime per alimentazione (terza lettura, valore normale, non calcolata) | più alto | `letturaImmatricolateAnte2020`: `CO2` (default) / `ALIMENTAZIONE` |
+| Contratto stipulato entro il 30/06/2020, forfait 30%, con auto oltre i cinque anni o accessori pagati dall'azienda (`MAGGIORAZIONI_ANTE_2020`) | 30% senza maggiorazioni / 30% con +50% e +5% | più alto | `letturaMaggiorazioniAnte2020`: `NO` (default) / `SI` |
 
-La continuità alla riassegnazione è prevista espressamente solo per il
-regime transitorio CO2 (art. 1 c. 48-bis L. 207/2024 come sostituito dal
-D.Lgs. 148/2026); la "nuova immatricolazione" del regime CO2 è quella dal
-01/07/2020 (ris. AdE 46/E/2020). La proroga dello stesso contratto ante
-luglio 2020 non è un caso dubbio.
+- **Salvaguardia 2025:** il comma 48-bis (art. 1 L. 207/2024, sostituito
+  dall'art. 2 c. 3 D.Lgs. 148/2026) conserva le percentuali CO2 per i
+  veicoli ordinati entro il 2024 e concessi nel 2025. La circ. 10/E/2025
+  ritiene però applicabili le percentuali nuove, se più favorevoli, quando
+  immatricolazione, contratto e consegna sono tutti dal 01/01/2025. La
+  circolare riguarda le consegne del primo semestre 2025 e il decreto non
+  riprende la precisazione.
+- **Riassegnazione:** la continuità è prevista espressamente solo per il
+  regime transitorio CO2. La proroga allo stesso dipendente non è in dubbio.
+- **Immatricolazione:** la "nuova immatricolazione" del regime CO2 è quella
+  dal 01/07/2020 (ris. AdE 46/E/2020).
+- **Maggiorazioni:** il decreto le prevede per il regime per alimentazione
+  e per quello CO2 (art. 2 c. 1, 3 e 4) e non nomina i contratti fino al
+  30/06/2020 (art. 1 c. 633 L. 160/2019).
 
 ### Somme trattenute e maggiorazioni (segnalazione)
 
@@ -220,17 +256,11 @@ l'utente seleziona una di queste righe.
 
 ## Interfaccia (Fase 2B)
 
-Wizard a 4 passi, tutto in `index.html` (i 4 pannelli restano sempre nel
+Wizard a 3 passi, tutto in `index.html` (i 3 pannelli restano sempre nel
 DOM, mostrati/nascosti con `[hidden]`: i dati inseriti non si perdono
 muovendosi avanti e indietro tra i passi).
 
-1. **Targa** (facoltativo) — `js/plate.js`: validazione del formato
-   targa italiana, poi `lookupPlate()` (mock, 5 veicoli: BEV recente,
-   ICE 2020, PHEV, diesel 2019, moto) precompila marca/modello,
-   alimentazione, data prima immatricolazione, CO2. Sempre possibile
-   saltare il passo. La funzione ha un `// TODO` per l'innesto di
-   un'API reale, senza alcun endpoint o chiave inventati.
-2. **Valore base** — ricerca ACI primaria (`js/aci.js`, fuzzy su
+1. **Valore base** — ricerca ACI primaria (`js/aci.js`, fuzzy su
    marca+modello con debounce 180ms sui 5.130 righe reali), con
    conferma esplicita della riga trovata (mai selezione automatica);
    avviso non richiudibile quando `alimentazioneCerta === false`;
@@ -239,24 +269,27 @@ muovendosi avanti e indietro tra i passi).
    dietro un toggle, visivamente secondarie, con nota di giustificazione
    obbligatoria. Campo CO2 sempre presente, mai obbligatorio a questo
    step.
-3. **Dati contrattuali** — date, tipo di atto (con blocco "contratto
+2. **Dati contrattuali** — date, tipo di atto (con blocco "contratto
    originario" solo per PROROGA/RIASSEGNAZIONE), periodo di calcolo
    (l'anno d'imposta è ricavato dalla data di inizio periodo, non è un
    campo separato: evita la classe di errore da transposizione dei
    campi data adiacenti, lo stesso motivo dei controlli di coerenza
    cronologica del motore), accessori con testo esplicativo, somme
-   trattenute, altri fringe benefit, qualifica, figli a carico, uso
-   esclusivamente aziendale.
-4. **Risultato** — tutti i campi restituiti dal motore, breakdown
+   trattenute (escluso il carburante), altri fringe benefit, qualifica,
+   figli a carico, uso esclusivamente aziendale. Se il periodo inizia prima
+   della consegna i giorni si contano dalla consegna, con avviso
+   (`js/periodo.js`); per la proroga vale la consegna originaria.
+3. **Risultato** — tutti i campi restituiti dal motore, breakdown
    passo-passo completo (comprese le righe senza maggiorazioni), badge
    per le maggiorazioni attive, riquadro soglia di esenzione, tutti i
    warning. Alert dedicato sulla decorrenza della maggiorazione 50%
    (confrontata con la data odierna reale, non con l'anno d'imposta):
    rosso se già decorsa, arancione se entro 12 mesi, neutro altrimenti.
    Errori bloccanti: nessun risultato mostrato, elenco ben visibile con
-   pulsanti per tornare ai passi 2 o 3 — eccetto l'errore "CO2 mancante"
+   pulsanti per tornare ai passi 1 o 2 — eccetto l'errore "CO2 mancante"
    (REGIME_B), sostituito da un messaggio dedicato con pulsante diretto
-   al passo 2, dati preservati.
+   al passo 1, dati preservati. Nei casi dubbi: tutti gli importi, la
+   spiegazione e il dettaglio di ogni lettura.
 
 La percentuale di regime non è mai inseribile a mano: la selezione del
 regime e del coefficiente resta sempre del motore (`js/ui.js` chiama
@@ -298,15 +331,11 @@ progetto, o qualunque server statico: `data/aci-2026.json` viene
 richiesto via `fetch`, quindi va servito via HTTP e non aperto come
 file locale), verificare a mano:
 
-- [ ] Salto del passo targa ("Salta, inserisco a mano") → si arriva al
-      passo 2 con campi vuoti.
-- [ ] Targa valida del mock (es. `FX123GH`, BEV) → precompila ricerca
-      ACI, alimentazione, CO2, data immatricolazione.
-- [ ] STEP 2, modalità ACI: ricerca (es. "golf"), risultati multipli,
+- [ ] STEP 1, modalità ACI: ricerca (es. "golf"), risultati multipli,
       un solo clic NON seleziona — serve "Conferma questa riga".
-- [ ] STEP 2, modalità costo al km manuale: "Avanti" resta disabilitato
+- [ ] STEP 1, modalità costo al km manuale: "Avanti" resta disabilitato
       finché costo, nota e alimentazione non sono tutti compilati.
-- [ ] STEP 2, modalità valore convenzionale annuo manuale: come sopra,
+- [ ] STEP 1, modalità valore convenzionale annuo manuale: come sopra,
       e nel breakdown del risultato compare senza moltiplicazione per
       15.000.
 - [ ] Una riga ACI con `alimentazioneCerta: false` (es. cercare
@@ -319,18 +348,19 @@ file locale), verificare a mano:
       contratto originario; con date del contratto in esame anteriori a
       quelle del contratto originario → errore bloccante.
 - [ ] Caso REGIME_B (es. consegna 2023, dopo aver impostato una prima
-      immatricolazione coerente) con CO2 lasciato vuoto al passo 2 →
-      al passo 4 compare il messaggio dedicato ("Questo caso ricade nel
+      immatricolazione coerente) con CO2 lasciato vuoto al passo 1 →
+      al passo 3 compare il messaggio dedicato ("Questo caso ricade nel
       regime emissioni…"), non il testo tecnico del motore, con
-      pulsante che torna al passo 2 mantenendo i dati.
-- [ ] Un caso per ciascun warning del motore: regime A (ante 2020),
-      caso di confine, trattenute eccedenti, consegna anteriore alla
+      pulsante che torna al passo 1 mantenendo i dati.
+- [ ] Periodo dal 01/01 con consegna successiva → giorni contati dalla
+      consegna e avviso; periodo che finisce prima della consegna → errore.
+- [ ] Un caso per ciascun warning del motore: casi dubbi, caso di confine, trattenute eccedenti, consegna anteriore alla
       stipula, valore base manuale.
 - [ ] Un caso che supera la soglia di esenzione → riquadro soglia in
       evidenza (colore diverso da quello sotto soglia).
 - [ ] Un caso con errore bloccante non-CO2 (es. periodo con fine
       anteriore all'inizio) → nessun risultato, elenco errori ben
-      visibile, pulsanti per tornare ai passi 2 o 3.
+      visibile, pulsanti per tornare ai passi 1 o 2.
 
 ## Fuori scopo (TODO)
 

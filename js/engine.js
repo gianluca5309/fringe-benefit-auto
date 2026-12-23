@@ -16,6 +16,7 @@ import {
   REGIME_B_SALVAGUARDIA_ORDINE_LIMITE,
   REGIME_B_SALVAGUARDIA_CONSEGNA_INIZIO,
   REGIME_B_SALVAGUARDIA_CONSEGNA_FINE,
+  SALVAGUARDIA_REQUISITI_DAL,
   REGIME_C_CONFINE_STIPULA_LIMITE,
   REGIME_C_CONFINE_CONSEGNA_INIZIO,
   COEFFICIENTE_ANTE_2020,
@@ -23,10 +24,8 @@ import {
   COEFFICIENTI_ALIMENTAZIONE,
   ANNI_SOGLIA_ANZIANITA,
   MAGGIORAZIONE_ANZIANITA,
-  APPLICA_ANZIANITA_A_REGIME_A,
   MAGGIORAZIONE_ACCESSORI,
   ANNO_DECORRENZA_MAGG_ACCESSORI,
-  APPLICA_ACCESSORI_A_REGIME_A,
   APPLICA_FORFAIT_A_CASI_CONFINE,
   SOGLIE_ESENZIONE,
   ANNO_IMPOSTA_MINIMO,
@@ -44,11 +43,11 @@ import {
 // toccare i parametri globali, e rende i flag verificabili nei test).
 function risolviOpzioni(opzioni) {
   return {
-    applicaAnzianitaARegimeA: APPLICA_ANZIANITA_A_REGIME_A,
-    applicaAccessoriARegimeA: APPLICA_ACCESSORI_A_REGIME_A,
     applicaForfaitACasiConfine: APPLICA_FORFAIT_A_CASI_CONFINE,
     letturaRiassegnazioneAnte2020: LETTURE_DEFAULT_CASI_DUBBI.riassegnazioneAnte2020,
     letturaImmatricolateAnte2020: LETTURE_DEFAULT_CASI_DUBBI.immatricolateAnte2020,
+    letturaMaggiorazioniAnte2020: LETTURE_DEFAULT_CASI_DUBBI.maggiorazioniAnte2020,
+    letturaSalvaguardia2025: LETTURE_DEFAULT_CASI_DUBBI.salvaguardia2025,
     ...(opzioni ?? {}),
   };
 }
@@ -289,12 +288,19 @@ function validateInput(input) {
     Number.isNaN(input.sommeTrattenute)
   ) {
     errors.push("sommeTrattenute mancante o non numerico.");
+  } else if (input.sommeTrattenute < 0) {
+    errors.push("sommeTrattenute: non è ammesso un importo negativo.");
   }
   if (
     typeof input.altriFringeBenefitAnno !== "number" ||
     Number.isNaN(input.altriFringeBenefitAnno)
   ) {
     errors.push("altriFringeBenefitAnno mancante o non numerico.");
+  } else if (input.altriFringeBenefitAnno < 0) {
+    errors.push("altriFringeBenefitAnno: non è ammesso un importo negativo.");
+  }
+  if (valorizzato(input.co2) && !(typeof input.co2 === "number" && input.co2 >= 0)) {
+    errors.push("co2 non valida: deve essere un numero maggiore o uguale a zero.");
   }
   if (typeof input.figliFiscalmenteACarico !== "boolean") {
     errors.push("figliFiscalmenteACarico mancante o non booleano.");
@@ -432,17 +438,19 @@ function validateInput(input) {
 //   date di contrattoOriginario. Questa regola ribalta la prassi
 //   precedente (circ. 10/E/2025 diceva l'opposto).
 //   CASO DUBBIO: se il contratto originario è stato stipulato entro il
-//   30/06/2020 (regime "ante 2020"), la norma non dice se anche quel regime
-//   segua il veicolo. Con letturaRiassegnazioneAnte2020 = "NUOVO_CONTRATTO"
-//   la riassegnazione è trattata come nuovo contratto e si usano le sue
-//   date; l'ordine resta quello del veicolo.
+//   30/06/2020 (regime "ante 2020") e la riassegnazione è successiva, la
+//   norma non dice se anche quel regime segua il veicolo. Con
+//   letturaRiassegnazioneAnte2020 = "NUOVO_CONTRATTO" la riassegnazione è
+//   trattata come nuovo contratto e si usano le sue date; l'ordine resta
+//   quello del veicolo.
 // - Altrimenti: usa le date del contratto in esame.
 function resolveContractDates(input, flags) {
   if (input.tipoAtto === "PROROGA" || input.tipoAtto === "RIASSEGNAZIONE") {
     const orig = input.contrattoOriginario;
     const riassegnazioneAnte2020 =
       input.tipoAtto === "RIASSEGNAZIONE" &&
-      orig.dataStipulaContratto <= REGIME_A_STIPULA_LIMITE;
+      orig.dataStipulaContratto <= REGIME_A_STIPULA_LIMITE &&
+      input.dataStipulaContratto > REGIME_A_STIPULA_LIMITE;
     if (riassegnazioneAnte2020 && flags.letturaRiassegnazioneAnte2020 === "NUOVO_CONTRATTO") {
       return {
         dOrdine: input.dataOrdineDatore ?? orig.dataOrdineDatore ?? null,
@@ -469,13 +477,31 @@ function resolveContractDates(input, flags) {
   };
 }
 
+// La maggiorazione del 50% scatta dopo il 31 dicembre del quinto anno
+// successivo a quello di prima immatricolazione.
+function superaAnniSoglia(input) {
+  return input.annoImposta > annoDi(input.dataPrimaImmatricolazione) + ANNI_SOGLIA_ANZIANITA;
+}
+
+function accessoriDellAzienda(input) {
+  return (
+    input.accessoriNonAci === "ACQUISTATI_DALL_AZIENDA" &&
+    input.annoImposta >= ANNO_DECORRENZA_MAGG_ACCESSORI
+  );
+}
+
+function coefficienteCo2(co2) {
+  return FASCE_CO2.find((f) => co2 <= f.max).coeff;
+}
+
 // Esponi la motivazione della scelta di regime, da mostrare in UI.
 export function resolveRegime(input, opzioni) {
   const flags = risolviOpzioni(opzioni);
   const warnings = [];
   const errors = [];
   // Casi dubbi rilevati per questo input con la lettura applicata:
-  // "RIASSEGNAZIONE_ANTE_2020" | "IMMATRICOLATA_ANTE_07_2020".
+  // "RIASSEGNAZIONE_ANTE_2020" | "IMMATRICOLATA_ANTE_07_2020" |
+  // "MAGGIORAZIONI_ANTE_2020" | "SALVAGUARDIA_2025".
   const casiDubbi = [];
 
   // PASSO 0 — uso esclusivamente aziendale.
@@ -521,11 +547,19 @@ export function resolveRegime(input, opzioni) {
 
   // REGIME_A — "ante 2020".
   if (dStipula <= REGIME_A_STIPULA_LIMITE) {
-    warnings.push(
-      "Regime ante-luglio 2020. Il D.Lgs. 148/2026 non disciplina " +
-        "espressamente questa fattispecie: la maggiorazione del 50% per " +
-        "anzianità NON viene applicata per default. Verifica manuale."
-    );
+    // CASO DUBBIO: il D.Lgs. 148/2026 non dice se le maggiorazioni valgono
+    // anche per i contratti stipulati entro il 30/06/2020. Rileva solo se
+    // almeno una delle due spetterebbe per questo veicolo.
+    if (superaAnniSoglia(input) || accessoriDellAzienda(input)) {
+      casiDubbi.push("MAGGIORAZIONI_ANTE_2020");
+      warnings.push(
+        "Caso dubbio: contratto stipulato entro il 30/06/2020 (forfait 30%). Il D.Lgs. 148/2026 non dice se le " +
+          "maggiorazioni del 50% e del 5% si applicano anche a questo regime. " +
+          (flags.letturaMaggiorazioniAnte2020 === "SI"
+            ? "Lettura applicata: con le maggiorazioni."
+            : "Lettura applicata: senza maggiorazioni.")
+      );
+    }
     return {
       regime: "A",
       motivazioneRegime:
@@ -560,7 +594,7 @@ export function resolveRegime(input, opzioni) {
       : `Ordine al fornitore entro il 31/12/2024 (${dOrdine})${origineDate} ` +
         `e consegna entro il 31/12/2025 (${dConsegna}): salvaguardia del ` +
         `regime "CO2" (art. 1 c. 48-bis L. 207/2024, come sostituito ` +
-        `dall'art. 2 c. 2 D.Lgs. 148/2026, che estende il termine di ` +
+        `dall'art. 2 c. 3 D.Lgs. 148/2026, che estende il termine di ` +
         `consegna dal 30/06/2025 al 31/12/2025).`;
 
     // CASO DUBBIO: veicolo immatricolato prima del 1/7/2020. Il regime CO2
@@ -587,6 +621,47 @@ export function resolveRegime(input, opzioni) {
             `46/E/2020): lettura alternativa, si applica il regime "alimentazione" (art. 51 c.4 ` +
             `lett. a) TUIR come modificato dal D.Lgs. 148/2026, senza più il requisito della ` +
             `nuova immatricolazione).`,
+          dOrdine,
+          dStipula,
+          dConsegna,
+          casiDubbi,
+          warnings,
+          errors,
+        };
+      }
+    }
+
+    // CASO DUBBIO: veicolo in salvaguardia con immatricolazione, contratto e
+    // consegna tutti nel 2025. La circ. 10/E/2025 ritiene applicabili le
+    // percentuali per alimentazione quando sono più favorevoli; il comma
+    // 48-bis riscritto dal D.Lgs. 148/2026 non riprende la precisazione.
+    const requisitiNel2025 =
+      salvaguardia &&
+      input.dataPrimaImmatricolazione >= SALVAGUARDIA_REQUISITI_DAL &&
+      dStipula >= SALVAGUARDIA_REQUISITI_DAL;
+    const alimentazionePiuFavorevole =
+      ["BEV", "PHEV"].includes(input.alimentazione) ||
+      (valorizzato(input.co2) &&
+        COEFFICIENTI_ALIMENTAZIONE[input.alimentazione] < coefficienteCo2(input.co2));
+    if (requisitiNel2025 && alimentazionePiuFavorevole) {
+      casiDubbi.push("SALVAGUARDIA_2025");
+      const perAlimentazione = flags.letturaSalvaguardia2025 === "ALIMENTAZIONE";
+      warnings.push(
+        "Caso dubbio: veicolo ordinato entro il 31/12/2024, con immatricolazione, contratto e consegna nel 2025. " +
+          "La circ. 10/E/2025 ritiene applicabili le percentuali per alimentazione quando sono più favorevoli, ma il " +
+          "D.Lgs. 148/2026 non riprende la precisazione. " +
+          (perAlimentazione
+            ? "Lettura applicata: percentuali per alimentazione."
+            : "Lettura applicata: percentuali CO2.")
+      );
+      if (perAlimentazione) {
+        return {
+          regime: "C",
+          motivazioneRegime:
+            `Ordine al fornitore entro il 31/12/2024 (${dOrdine})${origineDate}, con immatricolazione ` +
+            `(${input.dataPrimaImmatricolazione}), contratto (${dStipula}) e consegna (${dConsegna}) nel 2025: ` +
+            `le percentuali del regime "alimentazione" sono più favorevoli di quelle CO2 e si applicano secondo ` +
+            `la circ. AdE 10/E/2025.`,
           dOrdine,
           dStipula,
           dConsegna,
@@ -712,6 +787,8 @@ export function computeFringeBenefit(input, opzioni) {
     letturaApplicata: {
       riassegnazioneAnte2020: flags.letturaRiassegnazioneAnte2020,
       immatricolateAnte2020: flags.letturaImmatricolateAnte2020,
+      maggiorazioniAnte2020: flags.letturaMaggiorazioniAnte2020,
+      salvaguardia2025: flags.letturaSalvaguardia2025,
     },
   };
 
@@ -827,8 +904,7 @@ export function computeFringeBenefit(input, opzioni) {
         errors
       );
     }
-    const fascia = FASCE_CO2.find((f) => input.co2 <= f.max);
-    coefficiente = fascia.coeff;
+    coefficiente = coefficienteCo2(input.co2);
     motivazioneCoefficiente = `CO2 ${input.co2} g/km: coefficiente ${formatPercent(coefficiente)} (art. 51 c.4 lett. a) TUIR, testo vigente al 31/12/2024).`;
   } else {
     // REGIME_C
@@ -872,20 +948,26 @@ export function computeFringeBenefit(input, opzioni) {
     valoreDopo: round2(valore),
   });
 
+  // Le maggiorazioni sono previste per i regimi "CO2" e "alimentazione". Per
+  // il regime "ante 2020" dipende dalla lettura (caso dubbio).
+  const maggiorazioniPreviste =
+    regimeResult.regime !== "A" || flags.letturaMaggiorazioniAnte2020 === "SI";
+
   // PASSO 4 — maggiorazione 50% per anzianità.
-  const annoImmatricolazione = annoDi(input.dataPrimaImmatricolazione);
-  const annoSoglia = annoImmatricolazione + ANNI_SOGLIA_ANZIANITA;
+  const annoSoglia = annoDi(input.dataPrimaImmatricolazione) + ANNI_SOGLIA_ANZIANITA;
   // La maggiorazione esiste dal periodo d'imposta 2026 (D.Lgs. 148/2026):
   // per i veicoli che avevano già superato i cinque anni la decorrenza è
-  // comunque il 01/01/2026.
+  // comunque il 01/01/2026. Nessuna decorrenza se la maggiorazione non è
+  // prevista per il regime con la lettura applicata.
   const decorrenzaSoglia = `${annoSoglia + 1}-01-01`;
   const decorrenzaNorma = `${ANNO_IMPOSTA_MINIMO}-01-01`;
-  const annoDecorrenzaMaggiorazione50 =
-    decorrenzaSoglia > decorrenzaNorma ? decorrenzaSoglia : decorrenzaNorma;
+  const annoDecorrenzaMaggiorazione50 = !maggiorazioniPreviste
+    ? null
+    : decorrenzaSoglia > decorrenzaNorma
+      ? decorrenzaSoglia
+      : decorrenzaNorma;
   let maggiorazione50Applicata = false;
-  const applicaAnzianitaARegime =
-    regimeResult.regime !== "A" || flags.applicaAnzianitaARegimeA;
-  if (applicaAnzianitaARegime && input.annoImposta > annoSoglia) {
+  if (maggiorazioniPreviste && superaAnniSoglia(input)) {
     valore = valore * MAGGIORAZIONE_ANZIANITA;
     maggiorazione50Applicata = true;
   }
@@ -894,25 +976,17 @@ export function computeFringeBenefit(input, opzioni) {
     descrizione: "Maggiorazione 50% per anzianità (>5° anno da prima immatricolazione)",
     operazione: maggiorazione50Applicata
       ? `valore × ${MAGGIORAZIONE_ANZIANITA} (anno imposta ${input.annoImposta} > soglia ${annoSoglia})`
-      : `nessuna maggiorazione (anno imposta ${input.annoImposta} <= soglia ${annoSoglia})`,
+      : !maggiorazioniPreviste
+        ? `nessuna maggiorazione (lettura applicata al regime ${regimeResult.regime})`
+        : `nessuna maggiorazione (anno imposta ${input.annoImposta} <= soglia ${annoSoglia})`,
     valoreDopo: round2(valore),
   });
 
   // PASSO 5 — maggiorazione 5% per accessori/allestimenti extra-ACI
-  // acquistati dall'azienda. Si applica DOPO il +50%, mai prima.
-  // Non si applica al REGIME_A (flag APPLICA_ACCESSORI_A_REGIME_A),
-  // speculare alla maggiorazione per anzianità: il quarto periodo
-  // dell'art. 51 c.4 lett. a) TUIR incrementa "il valore determinato a
-  // norma dei periodi primo, secondo e terzo", che non disciplinano il
-  // regime "ante 2020".
+  // acquistati dall'azienda. Si applica DOPO il +50%, mai prima: incrementa
+  // "il valore determinato a norma dei periodi primo, secondo e terzo".
   let maggiorazione5Applicata = false;
-  const applicaAccessoriARegime =
-    regimeResult.regime !== "A" || flags.applicaAccessoriARegimeA;
-  if (
-    applicaAccessoriARegime &&
-    input.accessoriNonAci === "ACQUISTATI_DALL_AZIENDA" &&
-    input.annoImposta >= ANNO_DECORRENZA_MAGG_ACCESSORI
-  ) {
+  if (maggiorazioniPreviste && accessoriDellAzienda(input)) {
     valore = valore * MAGGIORAZIONE_ACCESSORI;
     maggiorazione5Applicata = true;
   }
@@ -921,8 +995,8 @@ export function computeFringeBenefit(input, opzioni) {
     descrizione: "Maggiorazione 5% per accessori/allestimenti extra-ACI acquistati dall'azienda",
     operazione: maggiorazione5Applicata
       ? `valore × ${MAGGIORAZIONE_ACCESSORI}`
-      : !applicaAccessoriARegime
-        ? `nessuna maggiorazione (non applicabile al regime ${regimeResult.regime})`
+      : !maggiorazioniPreviste
+        ? `nessuna maggiorazione (lettura applicata al regime ${regimeResult.regime})`
         : `nessuna maggiorazione (accessoriNonAci = ${input.accessoriNonAci})`,
     valoreDopo: round2(valore),
   });

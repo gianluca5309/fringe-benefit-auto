@@ -78,9 +78,26 @@ export const IMMATRICOLAZIONE_NUOVA_DAL = "2020-07-01";
 //     "ALIMENTAZIONE"   regime per alimentazione: il veicolo non è mai
 //                       rientrato nel regime CO2 e dal 2026 il requisito
 //                       della nuova immatricolazione non c'è più.
+// - maggiorazioniAnte2020: contratto stipulato entro il 30/06/2020 (forfait
+//   30%, art. 1 c. 633 L. 160/2019). Il D.Lgs. 148/2026 non dice se le
+//   maggiorazioni del 50% e del 5% si applicano anche a questo regime.
+//     "NO"              30% senza maggiorazioni;
+//     "SI"              30% con le maggiorazioni.
+// - salvaguardia2025: veicolo ordinato entro il 31/12/2024 con
+//   immatricolazione, contratto e consegna nel 2025, per il quale le
+//   percentuali per alimentazione sono più basse di quelle CO2 (elettriche,
+//   plug-in, termiche oltre 190 g/km).
+//     "ALIMENTAZIONE"   percentuali per alimentazione, come ritenuto dalla
+//                       circ. AdE 10/E/2025 per le consegne del primo
+//                       semestre 2025: è l'unica indicazione ufficiale;
+//     "CO2"             percentuali CO2, seguendo alla lettera il comma
+//                       48-bis riscritto dal D.Lgs. 148/2026, che non
+//                       riprende la precisazione della circolare.
 export const LETTURE_DEFAULT_CASI_DUBBI = {
   riassegnazioneAnte2020: "CONTINUITA",
   immatricolateAnte2020: "CO2",
+  maggiorazioniAnte2020: "NO",
+  salvaguardia2025: "ALIMENTAZIONE",
 };
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -98,11 +115,16 @@ export const REGIME_B_CONSEGNA_FINE_STORICO = "2024-12-31";
 
 // REGIME_B — finestra di "salvaguardia" per ordini anteriori alla riforma
 // ma consegnati dopo. art. 1 c. 48-bis L. 207/2024, come sostituito
-// dall'art. 2 c. 2 D.Lgs. 148/2026: il termine di consegna, prima fissato
+// dall'art. 2 c. 3 D.Lgs. 148/2026: il termine di consegna, prima fissato
 // al 30 giugno 2025, è stato esteso al 31 dicembre 2025.
 export const REGIME_B_SALVAGUARDIA_ORDINE_LIMITE = "2024-12-31";
 export const REGIME_B_SALVAGUARDIA_CONSEGNA_INIZIO = "2025-01-01";
 export const REGIME_B_SALVAGUARDIA_CONSEGNA_FINE = "2025-12-31";
+
+// Data dalla quale devono cadere immatricolazione, contratto e consegna
+// perché un veicolo in salvaguardia rientri anche nella disciplina per
+// alimentazione (circ. AdE 10/E/2025): caso dubbio salvaguardia2025.
+export const SALVAGUARDIA_REQUISITI_DAL = "2025-01-01";
 
 // REGIME_C — soglie del "caso di confine" (warning interpretativo, non
 // incide sul calcolo). Costanti dedicate: NON riusare quelle della
@@ -155,11 +177,10 @@ export const ANNI_SOGLIA_ANZIANITA = 5;
 
 export const MAGGIORAZIONE_ANZIANITA = 1.50;
 
-// Punto interpretativo aperto: la maggiorazione per anzianità si applica
-// solo a REGIME_B e REGIME_C (art. 51 c.4 lett. a) TUIR, terzo periodo).
-// Il REGIME_A ("ante 2020") non è espressamente richiamato dalla norma:
-// per default NON si applica. Vedi warning specifico nel REGIME_A.
-export const APPLICA_ANZIANITA_A_REGIME_A = false;
+// La maggiorazione per anzianità è prevista per il REGIME_C (art. 51 c.4
+// lett. a) TUIR, terzo periodo) e per il REGIME_B (comma 48-bis, secondo
+// periodo). Per il REGIME_A ("ante 2020") la norma tace: caso dubbio
+// maggiorazioniAnte2020 (vedi LETTURE_DEFAULT_CASI_DUBBI).
 
 // ─────────────────────────────────────────────────────────────────────────
 // PASSO 5 — maggiorazione 5% per accessori e allestimenti extra-ACI
@@ -170,12 +191,8 @@ export const APPLICA_ANZIANITA_A_REGIME_A = false;
 export const MAGGIORAZIONE_ACCESSORI = 1.05;
 export const ANNO_DECORRENZA_MAGG_ACCESSORI = 2026;
 
-// Punto interpretativo aperto, speculare a APPLICA_ANZIANITA_A_REGIME_A:
-// anche la maggiorazione del 5% incrementa "il valore determinato a norma
-// dei periodi primo, secondo e terzo" del nuovo testo dell'art. 51 c.4
-// lett. a) TUIR, che non disciplina il regime "ante 2020". Per default
-// NON si applica al REGIME_A.
-export const APPLICA_ACCESSORI_A_REGIME_A = false;
+// Anche questa maggiorazione non è disciplinata per il REGIME_A ("ante
+// 2020"): caso dubbio maggiorazioniAnte2020.
 
 // ─────────────────────────────────────────────────────────────────────────
 // PASSO 8 — soglie di esenzione (limiti, non franchigie)

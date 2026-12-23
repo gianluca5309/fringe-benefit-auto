@@ -16,33 +16,45 @@ import {
   verificaSoglie,
   totaliPerAssegnatario,
   risultatoUsato,
-  chiaveNome,
+  chiavePersona,
   problemiVeicolo,
+  valoreScritto,
+  confrontaSchede,
+  targheScheda,
+  controlliIncrociati,
+  applicaControlliIncrociati,
 } from "./scheda.js";
+import { SCELTE_DEFAULT, SPIEGAZIONI } from "./casi-dubbi.js";
 import { creaXlsx, STILI } from "./xlsx-writer.js";
 import { ANNO_TABELLE_ACI } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 
 // File caricati: tutti insieme valgono come una sola azienda (la scheda
-// non contiene la ragione sociale). Ogni voce: { nome, scheda, errore }.
+// non contiene la ragione sociale). Ogni voce: { nome, nomeOriginale,
+// scheda, errore }. nome è unico nell'elenco: con due file omonimi e veicoli
+// diversi il secondo diventa "scheda.xlsx (2° file)".
 let elencoFile = [];
 
-// Costi al km inseriti a mano per i modelli fuori elenco, per veicolo
-// (file + foglio + colonna): restano validi se si aggiungono altri file.
+// Costi al km inseriti a mano per i modelli fuori elenco, per veicolo (vedi
+// chiaveVoce): restano validi se si aggiungono altri file.
 const costiManuali = new Map();
 let righeAciPerId = null;
 
+// Nomi (chiaveNome) che lo studio ha indicato come persone diverse: non si
+// uniscono anche se differiscono solo per ordine, accenti o apostrofi.
+const nomiSeparati = new Set();
+
 // Stato calcolato su tutti i file validi:
 // { nomeFile, piuFile, voci: [{ veicolo, scheda, nomeFile }],
-//   scheda: { annoImposta, veicoli, errori }, targheRipetute, ripetuti,
+//   scheda: { annoImposta, veicoli, errori }, incroci, ripetuti,
 //   esiti: [], totali: Map }
 let stato = null;
 
-// Valore da usare nei casi dubbi per totali, soglie ed esportazione:
-// "prudente" (importo più alto, default) o "favorevole". Resta valido anche
-// caricando un'altra scheda.
-let scelta = "prudente";
+// Valore da usare nei casi dubbi per totali, soglie ed esportazione, per
+// ogni tipo di caso: "prudente" (importo più alto) o "favorevole" (importo
+// più basso). Resta valido anche caricando un'altra scheda.
+const scelte = { ...SCELTE_DEFAULT };
 
 // ── Formattazione ───────────────────────────────────────────────────────
 
@@ -98,23 +110,40 @@ function maggiorazioni(r) {
 // ── Casi dubbi e totali per persona ─────────────────────────────────────
 
 function usato(e) {
-  return risultatoUsato(e, scelta);
+  return risultatoUsato(e, scelte);
 }
 
 function casoDubbio(e) {
   return e.stato === "CALCOLATO" ? e.calcolo?.casoDubbio ?? null : null;
 }
 
+// Lettura del caso dubbio usata nei totali.
+function letturaUsata(e) {
+  const r = usato(e);
+  return casoDubbio(e)?.letture.find((l) => l.risultato === r) ?? null;
+}
+
+// "più alto" | "più basso" | "intermedio", oppure "" se la lettura
+// calcolabile è una sola.
+function ruoloLettura(cd, lettura) {
+  if (!lettura?.calcolabile || cd.prudente === cd.favorevole) return "";
+  if (lettura === cd.prudente) return "più alto";
+  return lettura === cd.favorevole ? "più basso" : "intermedio";
+}
+
 // Totale della persona, solo se ha più di un veicolo con benefit nel 2026.
 function totalePersona(e) {
-  const g = stato.totali.get(chiaveNome(e.veicolo.grezzo.nome));
+  const g = stato.totali.get(chiavePersona(e.veicolo.grezzo.nome, nomiSeparati));
   return g && g.calcolati + g.daCompletare > 1 ? g : null;
 }
 
 // ── Calcolo di tutti i veicoli ──────────────────────────────────────────
 
+// Comprende targa e modello: se il cliente rimanda il file con un'altra auto
+// nella stessa colonna, il costo al km inserito a mano non vale più.
 function chiaveVoce(voce) {
-  return `${voce.nomeFile}|${voce.veicolo.foglio}|${voce.veicolo.titolo}`;
+  const { foglio, titolo, grezzo } = voce.veicolo;
+  return [voce.nomeFile, foglio, titolo, grezzo.targa ?? "", grezzo.modelloLibero ?? ""].join("|");
 }
 
 // Ogni veicolo si valuta con la scheda del proprio file (menu ACI e date).
@@ -124,6 +153,7 @@ function calcolaVeicolo(veicolo, indice) {
     righeAciPerId,
     costoKmManuale: costiManuali.get(chiaveVoce(voce)) ?? null,
     ripetuti: stato.ripetuti,
+    separati: nomiSeparati,
   });
 }
 
@@ -132,8 +162,21 @@ function etichettaFile(e) {
   return stato.piuFile ? stato.voci[e.indice].nomeFile : null;
 }
 
+// Dove si trova il veicolo: colonna, foglio se non è il principale, file se
+// sono più di uno.
+function posizione(e) {
+  const { titolo, foglio } = e.veicolo;
+  const dove = [foglio !== "Veicoli" ? `foglio ${foglio}` : "", etichettaFile(e) ? `file ${etichettaFile(e)}` : ""]
+    .filter(Boolean)
+    .join(", ");
+  return dove ? `${titolo}, ${dove}` : titolo;
+}
+
 function calcolaTutto() {
+  stato.ripetuti = assegnatariRipetuti(stato.scheda.veicoli, nomiSeparati);
   stato.esiti = stato.scheda.veicoli.map((v, i) => calcolaVeicolo(v, i));
+  stato.incroci = controlliIncrociati(stato.esiti, stato.scheda.annoImposta, nomiSeparati);
+  applicaControlliIncrociati(stato.esiti, stato.incroci);
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────
@@ -146,8 +189,10 @@ function badgeEsito(e) {
         r.maggiorazione50Applicata ? '<span class="badge attiva">+50% anzianità</span>' : "",
         r.maggiorazione5Applicata ? '<span class="badge attiva">+5% accessori</span>' : "",
       ].join(" ");
-      if (casoDubbio(e)) {
-        return `<span class="esito dubbio">Caso dubbio</span><div class="nota-soglia">nei totali: lettura ${scelta}</div> ${extra}`;
+      const cd = casoDubbio(e);
+      if (cd) {
+        const ruolo = ruoloLettura(cd, letturaUsata(e));
+        return `<span class="esito dubbio">Caso dubbio</span>${ruolo ? `<div class="nota-soglia">nei totali: importo ${ruolo}</div>` : ""} ${extra}`;
       }
       return `<span class="esito ok">${esc(etichettaRegime(r))}</span> ${extra}`;
     }
@@ -155,7 +200,9 @@ function badgeEsito(e) {
       if (e.prep.fuoriElenco && e.prep.mancanti.length === 1 && e.prep.mancanti[0] === "costoKmManuale") {
         return '<span class="esito attenzione">Modello fuori elenco ACI: inserire il costo al km</span>';
       }
-      return '<span class="esito attenzione">Dati mancanti nella scheda</span>';
+      return `<span class="esito attenzione">${
+        !e.prep.nonValidi.length ? "Dati mancanti" : e.prep.mancanti.length ? "Dati mancanti e non validi" : "Valori non validi"
+      } nella scheda</span>`;
     case "ERRORE":
       return '<span class="esito errore">Date o dati incoerenti</span>';
     case "SOLO_AZIENDALE":
@@ -165,7 +212,7 @@ function badgeEsito(e) {
     case "VALORE_NORMALE":
       return '<span class="esito attenzione">Valore normale: calcolo manuale</span>';
     case "FUORI_PERIODO":
-      return '<span class="esito neutro">Non assegnato nel 2026</span>';
+      return '<span class="esito attenzione">Non assegnato nel 2026: verificare le date</span>';
     default:
       return esc(e.stato);
   }
@@ -194,8 +241,8 @@ function cellaSoglia(e) {
   return `${badgeSoglia(s.base, s.superaBase)}<br>${badgeSoglia(s.conFigli, s.superaConFigli)}${nota}`;
 }
 
-// Importo di una colonna (annuo, periodo, mensile): nei casi dubbi i due
-// valori, prudente e favorevole, con in evidenza quello usato nei totali.
+// Importo di una colonna (annuo, periodo, mensile): nei casi dubbi il più
+// alto e il più basso, con in evidenza quello usato nei totali.
 function cellaValore(e, campo, forte = false) {
   if (e.stato !== "CALCOLATO") return "—";
   const cd = casoDubbio(e);
@@ -206,9 +253,14 @@ function cellaValore(e, campo, forte = false) {
       : "";
     return (forte ? `<strong>${v}</strong>` : v) + altra;
   }
-  const riga = (lettura, nome) =>
-    `<div class="val-lettura${nome === scelta ? " scelta" : ""}">${euro(lettura.risultato[campo])}<span class="lettura">${nome}</span></div>`;
-  return riga(cd.prudente, "prudente") + riga(cd.favorevole, "favorevole");
+  const usata = letturaUsata(e);
+  const letture = [...new Set([cd.prudente, usata, cd.favorevole])].filter(Boolean);
+  return letture
+    .map(
+      (l) =>
+        `<div class="val-lettura${l === usata ? " scelta" : ""}">${euro(l.risultato[campo])}<span class="lettura">${ruoloLettura(cd, l)}</span></div>`
+    )
+    .join("");
 }
 
 // Descrizione del veicolo: voce ACI scelta, oppure la descrizione libera
@@ -230,7 +282,7 @@ function rigaTabella(e) {
   return `
     <tr class="riga-veicolo" data-indice="${e.indice}">
       <td>${esc(e.veicolo.titolo)}${e.veicolo.foglio !== "Veicoli" ? `<div class="aiuto">${esc(e.veicolo.foglio)}</div>` : ""}${etichettaFile(e) ? `<div class="aiuto">${esc(etichettaFile(e))}</div>` : ""}</td>
-      <td class="mono">${esc(d.targa)}</td>
+      <td class="mono">${d.targa ? esc(d.targa) : '<span class="esito attenzione">Manca la targa</span>'}</td>
       <td>${esc(d.nome ?? "—")}</td>
       <td>${esc(modello)}</td>
       <td>${badgeEsito(e)}</td>
@@ -251,16 +303,14 @@ function rigaTabella(e) {
 function rigaDubbio(e) {
   const cd = casoDubbio(e);
   if (!cd) return "";
-  const rUsato = usato(e);
+  const usata = letturaUsata(e);
   const righe = cd.letture.map((l) => {
     if (!l.calcolabile) {
       return `<tr><td>${esc(l.etichetta)}</td><td colspan="5">Non calcolabile: ${esc(l.motivo)}</td></tr>`;
     }
     const r = l.risultato;
-    const ruolo =
-      cd.prudente === cd.favorevole ? "" : l === cd.prudente ? "prudente" : l === cd.favorevole ? "favorevole" : "";
-    return `<tr class="${r === rUsato ? "scelta" : ""}">
-      <td>${esc(l.etichetta)}${ruolo ? ` <span class="esito dubbio">${ruolo}</span>` : ""}</td>
+    return `<tr class="${l === usata ? "scelta" : ""}">
+      <td>${esc(l.etichetta)}${l === usata ? ' <span class="esito dubbio">nei totali</span>' : ""}</td>
       <td>${esc(etichettaRegime(r))}</td>
       <td>${maggiorazioni(r)}</td>
       <td class="num">${euro(r.fringeBenefitAnnuoIntero)}</td>
@@ -269,7 +319,7 @@ function rigaDubbio(e) {
     </tr>`;
   });
   const piuCasi = cd.spiegazioni.length > 1;
-  const titolo = piuCasi ? "due punti della norma non chiariti" : cd.spiegazioni[0].titolo;
+  const titolo = piuCasi ? "più punti della norma non chiariti" : cd.spiegazioni[0].titolo;
   const spiegazioni = cd.spiegazioni
     .map(
       (sp) => `<p class="motivazione"><strong>Perché è un caso dubbio${piuCasi ? ` · ${esc(sp.titolo)}` : ""}</strong></p>
@@ -284,7 +334,7 @@ function rigaDubbio(e) {
           <thead><tr><th>Lettura</th><th>Regime</th><th>Maggiorazioni</th><th>Annuo</th><th>Periodo 2026</th><th>Mensile</th></tr></thead>
           <tbody>${righe.join("")}</tbody>
         </table>
-        <p class="motivazione">Nei totali, nelle soglie e nel file scaricato è usata la lettura <strong>${scelta}</strong> (impostazione sopra la tabella).</p>
+        <p class="motivazione">Nei totali, nelle soglie e nel file scaricato è usata la lettura evidenziata. Si cambia con l'impostazione sopra la tabella.</p>
         ${spiegazioni}
       </div></td>
     </tr>`;
@@ -304,7 +354,7 @@ function dettaglio(e) {
     if (mancanti.length || nonValidi.length) {
       parti.push(`<div class="riquadro warning"><h4>Da completare nella scheda</h4><ul>
         ${mancanti.map((k) => `<li>${esc(NOMI_CAMPI[k] ?? k)}: mancante</li>`).join("")}
-        ${nonValidi.map((k) => `<li>${esc(NOMI_CAMPI[k] ?? k)}: valore non valido</li>`).join("")}
+        ${nonValidi.map((k) => `<li>${esc(NOMI_CAMPI[k] ?? k)}: valore non valido («${esc(valoreScritto(e.veicolo, k))}»)</li>`).join("")}
       </ul></div>`);
     }
   }
@@ -348,11 +398,10 @@ function dettaglio(e) {
 
   if (e.stato === "CALCOLATO") {
     const r = usato(e);
-    const cd = casoDubbio(e);
-    const lettura = cd?.letture.find((l) => l.risultato === r);
+    const lettura = letturaUsata(e);
     const g = totalePersona(e);
     const sg = g ? g.soglie : soglieVeicolo(e);
-    parti.push(`${lettura ? `<p class="motivazione"><strong>Calcolo della lettura ${scelta}:</strong> ${esc(lettura.etichetta)}.</p>` : ""}<div class="griglia-dettaglio">
+    parti.push(`${lettura ? `<p class="motivazione"><strong>Calcolo della lettura usata nei totali:</strong> ${esc(lettura.etichetta)}.</p>` : ""}<div class="griglia-dettaglio">
       ${voce("Valore base", e.prep.fuoriElenco ? `Costo al km manuale: ${fmtNum4.format(d.costoKm)} €/km` : `Tabelle ACI: ${fmtNum4.format(d.costoKm)} €/km`)}
       ${voce("Alimentazione", esc(NOMI_ALIMENTAZIONE[d.alimentazione] ?? d.alimentazione))}
       ${voce("Prima immatricolazione", dataIt(d.immatricolazione))}
@@ -385,28 +434,49 @@ function renderRiepilogo() {
   const esiti = stato.esiti;
   const calcolati = esiti.filter((e) => e.stato === "CALCOLATO");
   const dubbi = calcolati.filter((e) => casoDubbio(e));
-  const daVedere = esiti.filter((e) =>
-    ["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato) ||
-    (e.stato === "SOLO_AZIENDALE" && e.prep.dati.usoDocumentato !== "Sì")
-  );
+  // Gli stessi veicoli del report Excel: alcuni sono già calcolati, con un
+  // dato da confermare.
+  const daVedere = esiti.filter((e) => problemiVeicolo(e));
+  const giaCalcolati = daVedere.filter((e) => e.stato === "CALCOLATO").length;
   const totale = calcolati.reduce((s, e) => s + usato(e).fringeBenefitPeriodo, 0);
   $("riepilogo").innerHTML = [
     voce(stato.piuFile ? "Veicoli nelle schede" : "Veicoli nella scheda", String(esiti.length)),
     voce("Calcolati", String(calcolati.length)),
-    voce("Da completare o verificare", String(daVedere.length)),
-    ...(dubbi.length ? [voce("Casi dubbi", `${dubbi.length} · nei totali lettura ${scelta}`)] : []),
+    voce(
+      "Da completare o verificare",
+      `${daVedere.length}${giaCalcolati ? ` <span class="aiuto">(${giaCalcolati} già calcolat${giaCalcolati === 1 ? "o" : "i"})</span>` : ""}`
+    ),
+    ...(dubbi.length ? [voce("Casi dubbi", String(dubbi.length))] : []),
     voce(`Totale fringe benefit ${stato.scheda.annoImposta} (veicoli calcolati)`, euro(Math.round(totale * 100) / 100)),
   ].join("");
+  renderSceltaCasiDubbi(dubbi);
+}
 
-  const box = $("scelta-casi-dubbi");
-  box.hidden = dubbi.length === 0;
-  if (dubbi.length) {
-    $("testo-casi-dubbi").textContent =
-      `${dubbi.length === 1 ? "Un veicolo ricade" : `${dubbi.length} veicoli ricadono`} in un caso che la norma non chiarisce: ` +
-      "sotto ciascuno trovi entrambi i valori e il perché del dubbio. Il valore scelto qui entra nei totali, " +
-      "nelle soglie e nel file scaricato.";
-    for (const radio of box.querySelectorAll('input[name="scelta-dubbi"]')) radio.checked = radio.value === scelta;
-  }
+// Impostazione del valore da usare nei totali, separata per ogni tipo di
+// caso dubbio presente nelle schede.
+function renderSceltaCasiDubbi(dubbi) {
+  $("scelta-casi-dubbi").hidden = dubbi.length === 0;
+  if (dubbi.length === 0) return;
+  $("testo-casi-dubbi").textContent =
+    `${dubbi.length === 1 ? "Un veicolo ricade" : `${dubbi.length} veicoli ricadono`} in un caso che la norma non chiarisce: ` +
+    "sotto ciascuno trovi tutti gli importi e il perché del dubbio. L'importo scelto qui entra nei totali, " +
+    "nelle soglie e nel file scaricato.";
+  $("gruppi-casi-dubbi").innerHTML = Object.entries(SPIEGAZIONI)
+    .map(([codice, sp]) => {
+      const n = dubbi.filter((e) => casoDubbio(e).codici.includes(codice)).length;
+      if (n === 0) return "";
+      const opzioni = [SCELTE_DEFAULT[codice], SCELTE_DEFAULT[codice] === "prudente" ? "favorevole" : "prudente"];
+      return `<fieldset class="gruppo-dubbio">
+        <legend>${esc(sp.titolo)} (${n} veicol${n === 1 ? "o" : "i"})</legend>
+        ${opzioni
+          .map(
+            (o) =>
+              `<label><input type="radio" name="scelta-${codice}" data-codice="${codice}" value="${o}"${scelte[codice] === o ? " checked" : ""} /> ${esc(sp.scelte[o])}</label>`
+          )
+          .join("")}
+      </fieldset>`;
+    })
+    .join("");
 }
 
 function renderTotaliPersona() {
@@ -417,11 +487,11 @@ function renderTotaliPersona() {
       const targhe = g.indici
         .map((i) => stato.esiti[i])
         .filter((e) => e.stato === "CALCOLATO" || ["INCOMPLETO", "ERRORE", "VALORE_NORMALE"].includes(e.stato))
-        .map((e) => `<span class="mono">${esc(e.prep.dati.targa)}</span>${e.stato === "CALCOLATO" ? ` ${euro(usato(e).fringeBenefitPeriodo)}` : " da completare"}${etichettaFile(e) ? ` <span class="aiuto">(${esc(etichettaFile(e))})</span>` : ""}`)
+        .map((e) => `<span class="mono">${esc(e.prep.dati.targa ?? "targa mancante")}</span>${e.stato === "CALCOLATO" ? ` ${euro(usato(e).fringeBenefitPeriodo)}` : " da completare"}${etichettaFile(e) ? ` <span class="aiuto">(${esc(etichettaFile(e))})</span>` : ""}`)
         .join("<br>");
       const note = [
         g.daCompletare ? `Totale parziale: ${g.daCompletare} veicol${g.daCompletare === 1 ? "o" : "i"} da completare.` : "",
-        g.indici.some((i) => casoDubbio(stato.esiti[i])) ? `Contiene un caso dubbio: usata la lettura ${scelta}.` : "",
+        g.indici.some((i) => casoDubbio(stato.esiti[i])) ? "Contiene un caso dubbio: usato l'importo scelto sopra la tabella." : "",
       ].filter(Boolean).join(" ");
       return `<tr>
         <td>${esc(g.nome)}</td>
@@ -434,29 +504,110 @@ function renderTotaliPersona() {
     .join("");
 }
 
-function render() {
-  stato.totali = totaliPerAssegnatario(stato.esiti, stato.scheda.annoImposta, scelta);
-  $("titolo-risultati").textContent = `Risultati — ${stato.nomeFile}`;
-  renderRiepilogo();
-  const generali = stato.scheda.errori.map((x) => `<div class="riquadro errore">${esc(x)}</div>`);
-  const tr = stato.targheRipetute;
-  if (tr.length) {
-    generali.push(`<div class="riquadro warning">
-      <h4>${tr.length === 1 ? "Una targa compare" : `${tr.length} targhe compaiono`} più volte</h4>
-      <p>È normale se l'auto è passata da un dipendente all'altro nel corso dell'anno; altrimenti è un doppione da eliminare.</p>
-      <ul>${tr.map((x) => `<li><span class="mono">${esc(x.targa)}</span>: ${esc(x.dove)}</li>`).join("")}</ul>
+// Persone scritte in modo diverso e sommate insieme: vanno controllate, e
+// si possono tenere separate se sono davvero persone diverse.
+function avvisoNomiUniti() {
+  const nomi = stato.incroci.nomiUniti;
+  if (nomi.length === 0) return "";
+  const righe = nomi.map((n) => {
+    const totali = [...new Set(n.indici.map((i) => chiavePersona(stato.esiti[i].veicolo.grezzo.nome, nomiSeparati)))]
+      .map((k) => stato.totali.get(k))
+      .filter(Boolean);
+    const nota = n.separati
+      ? "tenuti separati"
+      : `sommati: ${n.indici.length} veicoli${totali.length ? `, totale ${euro(totali[0].totale)}` : ""}`;
+    return `<li><strong>${n.varianti.map(esc).join("</strong> e <strong>")}</strong> (${nota})
+      <button type="button" class="link btn-separa-nomi" data-chiave="${esc(n.chiave)}">${n.separati ? "Sono la stessa persona" : "Sono persone diverse"}</button></li>`;
+  });
+  return `<div class="riquadro warning">
+    <h4>Nomi scritti in modo diverso: controlla che siano la stessa persona</h4>
+    <p>Cambiano solo ordine, accenti o apostrofi. Se è la stessa persona i veicoli vanno sommati, perché le soglie di esenzione si verificano sul totale.</p>
+    <ul>${righe.join("")}</ul>
+  </div>`;
+}
+
+// Targhe presenti su più colonne: con giorni in comune c'è un errore nelle
+// date o un doppione, senza è un normale passaggio dell'auto.
+function avvisiTarghe() {
+  const { targhe } = stato.incroci;
+  const esito = (i) => stato.esiti[i];
+  const nome = (i) => esc(esito(i).prep.dati.nome ?? "nome mancante");
+  const targa = (t) => `<span class="mono">${esc(t)}</span>`;
+  const giorni = (x) => `dal ${dataIt(x.dal)} al ${dataIt(x.al)}, ${x.giorni} giorni`;
+  const riquadri = [];
+
+  const persone = targhe.flatMap((t) => t.sovrapposizioni.filter((x) => !x.stessaPersona).map((x) => ({ ...x, targa: t.targa })));
+  if (persone.length) {
+    riquadri.push(`<div class="riquadro errore">
+      <h4>Stessa auto assegnata a due persone negli stessi giorni</h4>
+      <p>I giorni in comune sono contati per entrambi: va corretta la data di consegna o di restituzione.</p>
+      <ul>${persone
+        .map((x) => `<li>${targa(x.targa)}: ${nome(x.a)} (${esc(posizione(esito(x.a)))}) e ${nome(x.b)} (${esc(posizione(esito(x.b)))}), ${giorni(x)}</li>`)
+        .join("")}</ul>
     </div>`);
   }
-  $("avvisi-generali").innerHTML = generali.join("");
+
+  const doppioni = targhe.flatMap((t) => t.sovrapposizioni.filter((x) => x.stessaPersona).map((x) => ({ ...x, targa: t.targa })));
+  if (doppioni.length) {
+    // Due file con le stesse auto e le stesse persone: una riga sola.
+    const perFile = new Map();
+    for (const x of doppioni) {
+      const file = [x.a, x.b].map((i) => stato.voci[i].nomeFile);
+      const k = file[0] === file[1] ? `${x.a}|${x.b}` : file.join("|");
+      perFile.set(k, [...(perFile.get(k) ?? []), { ...x, file }]);
+    }
+    const righe = [...perFile.values()].map((lista) => {
+      const [x] = lista;
+      return lista.length > 1
+        ? `<li>I file <strong>${esc(x.file[0])}</strong> e <strong>${esc(x.file[1])}</strong> hanno ${lista.length} auto uguali, con le stesse persone e negli stessi giorni: se uno è la versione aggiornata dell'altro, togli quello vecchio dall'elenco. Targhe: ${lista.map((y) => targa(y.targa)).join(", ")}</li>`
+        : `<li>${targa(x.targa)}: ${nome(x.a)}, ${esc(posizione(esito(x.a)))} e ${esc(posizione(esito(x.b)))}, ${giorni(x)}</li>`;
+    });
+    riquadri.push(`<div class="riquadro errore">
+      <h4>Probabili doppioni: stessa auto e stesso dipendente</h4>
+      <p>I giorni in comune sono contati due volte.</p>
+      <ul>${righe.join("")}</ul>
+    </div>`);
+  }
+
+  const daControllare = targhe.filter((t) => t.sovrapposizioni.length === 0 && !t.verificabile);
+  const regolari = targhe.filter((t) => t.sovrapposizioni.length === 0 && t.verificabile);
+  const elenco = (lista) =>
+    lista.map((t) => `<li>${targa(t.targa)}: ${t.indici.map((i) => `${nome(i)} (${esc(posizione(esito(i)))})`).join(", ")}</li>`).join("");
+  if (daControllare.length) {
+    riquadri.push(`<div class="riquadro warning">
+      <h4>Targhe presenti più volte, da controllare</h4>
+      <p>Mancano date valide per vedere se ci sono giorni in comune.</p>
+      <ul>${elenco(daControllare)}</ul>
+    </div>`);
+  }
+  if (regolari.length) {
+    riquadri.push(`<div class="riquadro info">
+      <h4>Auto passate da un dipendente all'altro</h4>
+      <p>La targa compare più volte ma senza giorni in comune: è regolare.</p>
+      <ul>${elenco(regolari)}</ul>
+    </div>`);
+  }
+  return riquadri;
+}
+
+function render() {
+  stato.totali = totaliPerAssegnatario(stato.esiti, stato.scheda.annoImposta, scelte, nomiSeparati);
+  $("titolo-risultati").textContent = `Risultati — ${stato.nomeFile}`;
+  renderRiepilogo();
+  $("avvisi-generali").innerHTML = [
+    ...stato.scheda.errori.map((x) => `<div class="riquadro errore">${esc(x)}</div>`),
+    avvisoNomiUniti(),
+    ...avvisiTarghe(),
+  ].join("");
   $("tabella-veicoli").querySelector("tbody").innerHTML = stato.esiti.length
     ? stato.esiti.map(rigaTabella).join("")
-    : '<tr><td colspan="11" class="aiuto">Nessun veicolo compilato: nella scheda non c\'è nessuna colonna con la targa.</td></tr>';
+    : '<tr><td colspan="11" class="aiuto">Nessun veicolo compilato.</td></tr>';
   renderTotaliPersona();
   const nProblemi = stato.esiti.filter((e) => problemiVeicolo(e)).length;
   const btnReport = $("btn-report-problemi");
   btnReport.textContent = nProblemi
-    ? `Scarica i veicoli da completare (${nProblemi}) in Excel`
-    : "Nessun veicolo da completare";
+    ? `Scarica i veicoli da completare o verificare (${nProblemi}) in Excel`
+    : "Nessun veicolo da completare o verificare";
   btnReport.disabled = nProblemi === 0 && !elencoFile.some((f) => f.errore || f.scheda?.errori.length);
   $("sezione-risultati").hidden = false;
 }
@@ -468,9 +619,48 @@ function mostraErrore(msg) {
 
 // ── Caricamento ─────────────────────────────────────────────────────────
 
-// Legge uno o più file e li aggiunge all'elenco: un file con lo stesso
-// nome sostituisce quello già caricato. Un file illeggibile o di un altro
-// anno resta nell'elenco con il motivo, senza bloccare gli altri.
+// Aggiunge all'elenco un file letto. Con lo stesso nome di uno già caricato:
+// se è una nuova versione della stessa scheda (targhe in gran parte uguali)
+// lo sostituisce, altrimenti restano entrambi. Restituisce il testo da
+// mostrare, o null se non c'è niente da dire.
+function aggiungiFile(voce) {
+  const omonimi = elencoFile.filter((f) => f.nomeOriginale === voce.nomeOriginale);
+  const sostituisci = (vecchio) => {
+    voce.nome = vecchio.nome;
+    elencoFile[elencoFile.indexOf(vecchio)] = voce;
+  };
+  if (omonimi.length === 0) {
+    elencoFile.push(voce);
+    return null;
+  }
+  const illeggibile = omonimi.find((f) => f.errore);
+  if (illeggibile) {
+    sostituisci(illeggibile);
+    return voce.errore ? null : `«${voce.nome}»: caricato al posto di quello che dava errore.`;
+  }
+  const vecchio = voce.scheda && omonimi.find((f) => confrontaSchede(f.scheda, voce.scheda) === "SOSTITUISCE");
+  if (vecchio) {
+    const nuove = targheScheda(voce.scheda);
+    const tolte = [...targheScheda(vecchio.scheda)].filter((t) => !nuove.has(t));
+    const n = vecchio.scheda.veicoli.length;
+    sostituisci(vecchio);
+    return (
+      `«${voce.nome}» era già caricato con le stesse auto: sostituito con la nuova versione ` +
+      `(prima ${n} veicol${n === 1 ? "o" : "i"}, ora ${voce.scheda.veicoli.length}).` +
+      (tolte.length ? ` Targhe che non ci sono più: ${tolte.join(", ")}.` : "")
+    );
+  }
+  let n = omonimi.length + 1;
+  while (elencoFile.some((f) => f.nome === `${voce.nomeOriginale} (${n}° file)`)) n += 1;
+  voce.nome = `${voce.nomeOriginale} (${n}° file)`;
+  elencoFile.push(voce);
+  return voce.errore
+    ? `«${voce.nomeOriginale}» non si può leggere: resta valido il file con lo stesso nome caricato prima.`
+    : `«${voce.nomeOriginale}» ha lo stesso nome di un file già caricato, ma auto diverse: tenuti entrambi, il nuovo è «${voce.nome}».`;
+}
+
+// Legge uno o più file e li aggiunge all'elenco. Un file illeggibile o di un
+// altro anno resta nell'elenco con il motivo, senza bloccare gli altri.
 async function caricaFile(lista) {
   const files = [...(lista ?? [])].filter(Boolean);
   if (files.length === 0) return;
@@ -483,55 +673,35 @@ async function caricaFile(lista) {
     return;
   }
   let conErrore = 0;
+  const note = [];
   for (const file of files) {
     let voce;
     try {
       const scheda = leggiScheda(await leggiXlsx(await file.arrayBuffer()));
       if (scheda.veicoli.length === 0 && scheda.errori.length > 0) {
-        voce = { nome: file.name, scheda: null, errore: scheda.errori.join(" ") };
+        voce = { scheda: null, errore: scheda.errori.join(" ") };
       } else if (scheda.annoImposta !== ANNO_TABELLE_ACI) {
         voce = {
-          nome: file.name,
           scheda: null,
           errore: `La scheda è per l'anno ${scheda.annoImposta}: il sito contiene le tabelle ACI e le regole del ${ANNO_TABELLE_ACI}.`,
         };
       } else {
-        voce = { nome: file.name, scheda, errore: null };
+        voce = { scheda, errore: null };
       }
     } catch (err) {
-      voce = { nome: file.name, scheda: null, errore: `Impossibile leggere il file: ${err.message}` };
+      voce = { scheda: null, errore: `Impossibile leggere il file: ${err.message}` };
     }
     if (voce.errore) conErrore += 1;
-    const k = elencoFile.findIndex((f) => f.nome === voce.nome);
-    if (k >= 0) elencoFile[k] = voce;
-    else elencoFile.push(voce);
+    const nota = aggiungiFile({ nome: file.name, nomeOriginale: file.name, ...voce });
+    if (nota) note.push(nota);
   }
   const letti = files.length - conErrore;
   $("esito-caricamento").innerHTML =
-    `<div class="riquadro ${conErrore ? "warning" : "successo"}">` +
+    `<div class="riquadro ${conErrore || note.length ? "warning" : "successo"}">` +
     `${files.length === 1 ? "Letto 1 file" : `Letti ${files.length} file`}` +
-    `${conErrore ? `: ${letti} caricat${letti === 1 ? "o" : "i"}, ${conErrore} con errori (vedi elenco)` : ""}.</div>`;
+    `${conErrore ? `: ${letti} caricat${letti === 1 ? "o" : "i"}, ${conErrore} con errori (vedi elenco)` : ""}.` +
+    `${note.length ? `<ul>${note.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div>`;
   ricostruisci();
-}
-
-// Targhe presenti in più colonne o in più file: normale se l'auto è
-// passata da un dipendente all'altro nell'anno, altrimenti è un doppione.
-function avvisiTargheRipetute(voci, piuFile) {
-  const perTarga = new Map();
-  for (const v of voci) {
-    const targa = String(v.veicolo.grezzo.targa ?? "").toUpperCase().replace(/[\s-]/g, "");
-    if (!targa) continue;
-    if (!perTarga.has(targa)) perTarga.set(targa, []);
-    perTarga.get(targa).push(v);
-  }
-  return [...perTarga]
-    .filter(([, lista]) => lista.length > 1)
-    .map(([targa, lista]) => ({
-      targa,
-      dove: lista
-        .map((v) => `${v.veicolo.titolo}${v.veicolo.foglio !== "Veicoli" ? ` (${v.veicolo.foglio})` : ""}${piuFile ? ` del file ${v.nomeFile}` : ""}`)
-        .join(", "),
-    }));
 }
 
 // Ricalcola tutto sui file validi dell'elenco.
@@ -555,8 +725,8 @@ function ricostruisci() {
       veicoli,
       errori: validi.flatMap((f) => f.scheda.errori.map((x) => (piuFile ? `${f.nome}: ${x}` : x))),
     },
-    targheRipetute: avvisiTargheRipetute(voci, piuFile),
-    ripetuti: assegnatariRipetuti(veicoli),
+    incroci: null,
+    ripetuti: null,
     esiti: [],
   };
   calcolaTutto();
@@ -614,8 +784,8 @@ function esportaCsv() {
     "Esito", "Regime", "Coefficiente", "Maggiorazione 50%", "Maggiorazione 5%",
     "Valore annuo intero (EUR)", "Dal", "Al", "Giorni", "Mesi",
     "Somme addebitate (EUR)", "Valore periodo (EUR)", "Mensile (EUR)",
-    "Caso dubbio", "Lettura usata", "Valore periodo lettura prudente (EUR)",
-    "Valore periodo lettura favorevole (EUR)", "Letture possibili",
+    "Caso dubbio", "Lettura usata", "Valore periodo più alto (EUR)",
+    "Valore periodo più basso (EUR)", "Letture possibili",
     "Totale assegnatario (EUR)", "Supera 1.000 EUR", "Supera 2.000 EUR",
     "Figli a carico (scheda)", "Note",
   ];
@@ -653,7 +823,7 @@ function esportaCsv() {
       r ? String(r.giorni) : "", r ? String(r.mesiCompetenza) : "",
       numCsv(d.sommeAddebitate), r ? numCsv(r.fringeBenefitPeriodo) : "",
       r ? numCsv(r.fringeBenefitMensilePeriodo) : "",
-      cd ? "Sì" : r ? "No" : "", cd ? scelta : "",
+      cd ? "Sì" : r ? "No" : "", testoCsv(cd ? letturaUsata(e)?.etichetta : ""),
       cd?.prudente ? numCsv(cd.prudente.risultato.fringeBenefitPeriodo) : "",
       cd?.favorevole ? numCsv(cd.favorevole.risultato.fringeBenefitPeriodo) : "",
       testoCsv(letture),
@@ -770,6 +940,7 @@ function init() {
   $("btn-svuota").addEventListener("click", () => {
     elencoFile = [];
     costiManuali.clear();
+    nomiSeparati.clear();
     $("esito-caricamento").innerHTML = "";
     ricostruisci();
   });
@@ -782,13 +953,22 @@ function init() {
   });
   $("btn-esporta").addEventListener("click", () => stato && esportaCsv());
   $("btn-report-problemi").addEventListener("click", () => stato && esportaReportProblemi());
-  for (const radio of document.querySelectorAll('input[name="scelta-dubbi"]')) {
-    radio.addEventListener("change", () => {
-      if (!radio.checked) return;
-      scelta = radio.value === "favorevole" ? "favorevole" : "prudente";
-      if (stato) render();
-    });
-  }
+  $("gruppi-casi-dubbi").addEventListener("change", (ev) => {
+    const { codice } = ev.target.dataset;
+    if (!codice || !stato) return;
+    scelte[codice] = ev.target.value;
+    render();
+    // Le opzioni sono state ridisegnate: il focus resta su quella scelta.
+    $("gruppi-casi-dubbi").querySelector(`input[data-codice="${codice}"]:checked`)?.focus();
+  });
+  $("avvisi-generali").addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".btn-separa-nomi");
+    if (!btn) return;
+    const { chiave } = btn.dataset;
+    if (!nomiSeparati.delete(chiave)) nomiSeparati.add(chiave);
+    calcolaTutto();
+    render();
+  });
 
   $("tabella-veicoli").addEventListener("click", (ev) => {
     const btnDett = ev.target.closest(".btn-dettaglio");
@@ -807,7 +987,7 @@ function init() {
         return;
       }
       costiManuali.set(chiaveVoce(stato.voci[i]), valore);
-      stato.esiti[i] = calcolaVeicolo(stato.scheda.veicoli[i], i);
+      calcolaTutto();
       render();
       $(`dettaglio-${i}`).hidden = false;
     }

@@ -260,6 +260,9 @@ textarea {
   padding-top: 1rem;
   border-top: 1px solid var(--border);
 }
+.azioni.azioni-destra {
+  justify-content: flex-end;
+}
 
 button {
   font-family: inherit;
@@ -753,6 +756,29 @@ table.riepilogo-veicoli button.link {
   gap: 0.35rem;
   margin: 0.2rem 1.2rem 0.2rem 0;
   font-weight: 600;
+}
+
+/* Scelta dell'importo da usare nei totali, un gruppo per tipo di caso. */
+fieldset.gruppo-dubbio {
+  border: 0;
+  border-top: 1px solid var(--dubbio-border);
+  border-radius: 0;
+  margin: 0.6rem 0 0;
+  padding: 0.55rem 0 0;
+}
+
+fieldset.gruppo-dubbio legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 0.2rem;
+  font-size: inherit;
+  font-weight: 700;
+  color: inherit;
+}
+
+.riquadro li + li {
+  margin-top: 0.25rem;
 }
 
 .val-lettura {

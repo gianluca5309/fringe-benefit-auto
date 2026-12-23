@@ -6,7 +6,8 @@
 // compresi i casi dubbi e una preassegnazione), la passa a
 // leggiScheda/valutaVeicolo e verifica esito, regime e maggiorazioni di
 // ogni veicolo. Per alcuni veicoli verifica anche gli importi, calcolati a
-// mano, e per i casi dubbi entrambe le letture.
+// mano, e per i casi dubbi entrambe le letture. I controlli sui dati errati
+// si provano modificando i valori letti dalla stessa scheda.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,9 @@ import {
   risultatoUsato,
   chiaveNome,
   problemiVeicolo,
+  confrontaSchede,
+  controlliIncrociati,
+  applicaControlliIncrociati,
 } from "../js/scheda.js";
 import { creaXlsx, STILI } from "../js/xlsx-writer.js";
 
@@ -31,13 +35,13 @@ const righeAciPerId = new Map(righeAci.map((r) => [r.id, r]));
 // [foglio, colonna, scenario, atteso]
 const ATTESI = [
   ["Veicoli", "E", "nuova 2026 benzina", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false}],
-  ["Veicoli", "F", "ante 2020 diesel", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false}],
+  ["Veicoli", "F", "ante 2020 diesel", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["MAGGIORAZIONI_ANTE_2020"]}],
   ["Veicoli", "G", "CO2 2022", {"stato": "CALCOLATO", "regime": "B", "m50": false, "m5": false}],
   ["Veicoli", "H", "CO2 2020 +50 +5", {"stato": "CALCOLATO", "regime": "B", "m50": true, "m5": true}],
-  ["Veicoli", "I", "salvaguardia PHEV", {"stato": "CALCOLATO", "regime": "B", "m50": false, "m5": false}],
+  ["Veicoli", "I", "salvaguardia PHEV", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "dubbio": ["SALVAGUARDIA_2025"]}],
   ["Veicoli", "J", "consegna 2025 ordine 2025", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false}],
   ["Veicoli", "K", "riassegnazione CO2", {"stato": "CALCOLATO", "regime": "B", "m50": false, "m5": false}],
-  ["Veicoli", "L", "proroga ante 2020", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false}],
+  ["Veicoli", "L", "proroga ante 2020", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["MAGGIORAZIONI_ANTE_2020"]}],
   ["Veicoli", "M", "autocarro", {"stato": "VALORE_NORMALE"}],
   ["Veicoli", "N", "solo privato", {"stato": "VALORE_NORMALE"}],
   ["Veicoli", "O", "solo aziendale documentato", {"stato": "SOLO_AZIENDALE"}],
@@ -53,7 +57,7 @@ const ATTESI = [
   ["Veicoli (2)", "J", "restituito nel 2025", {"stato": "FUORI_PERIODO"}],
   ["Veicoli (2)", "K", "figli non so e somme mancanti", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "avvisiMin": 1}],
   ["Veicoli (2)", "L", "date incollate come testo", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "periodo": ["2026-01-20", "2026-12-31"]}],
-  ["Veicoli (2)", "M", "riassegnazione ante 2020", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["RIASSEGNAZIONE_ANTE_2020"]}],
+  ["Veicoli (2)", "M", "riassegnazione ante 2020", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["RIASSEGNAZIONE_ANTE_2020", "MAGGIORAZIONI_ANTE_2020"]}],
   ["Veicoli (2)", "N", "immatricolata 2019 concessa 2021", {"stato": "CALCOLATO", "regime": "B", "m50": true, "m5": false, "dubbio": ["IMMATRICOLATA_ANTE_07_2020"]}],
   ["Veicoli (2)", "O", "preassegnazione temporanea", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "ripetuto": true, "periodo": ["2026-01-02", "2026-02-28"]}],
   ["Veicoli (2)", "P", "preassegnazione definitiva", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "ripetuto": true}]
@@ -68,14 +72,23 @@ const IMPORTI = {
   "preassegnazione definitiva": { annuo: 669.3, periodo: 561.11, giorni: 306, oltre1000: false, oltre2000: false },
 };
 
-// Casi dubbi: importi del periodo per la lettura prudente e favorevole.
+// Casi dubbi: importi del periodo per la lettura prudente (più alto) e
+// favorevole (più basso), e importo che entra nei totali senza cambiare le
+// impostazioni.
+// Contratti ante 2020 (Giulia diesel 0,6776 €/km, anno intero): 30% =
+// 3.049,20; con il +50% = 4.573,80.
+// Salvaguardia 2025 (Tonale plug-in 0,6554 €/km): CO2 25% = 2.457,75;
+// circolare 10/E, 20% = 1.966,20.
 // Riassegnazione ante 2020 (Giulia diesel 0,6776 €/km, 305 giorni): 30% =
 // 2.547,96; nuovo contratto, per alimentazione 50% +50% = 6.369,90.
 // Immatricolata 2019 (Golf 0,5568 €/km, anno intero): CO2 30% +50% =
 // 3.758,40; per alimentazione 50% +50% = 6.264,00.
 const DUBBI = {
-  "riassegnazione ante 2020": { prudente: 6369.9, favorevole: 2547.96 },
-  "immatricolata 2019 concessa 2021": { prudente: 6264.0, favorevole: 3758.4 },
+  "ante 2020 diesel": { prudente: 4573.8, favorevole: 3049.2, totali: 4573.8 },
+  "proroga ante 2020": { prudente: 4573.8, favorevole: 3049.2, totali: 4573.8 },
+  "salvaguardia PHEV": { prudente: 2457.75, favorevole: 1966.2, totali: 1966.2 },
+  "riassegnazione ante 2020": { prudente: 6369.9, favorevole: 2547.96, totali: 6369.9 },
+  "immatricolata 2019 concessa 2021": { prudente: 6264.0, favorevole: 3758.4, totali: 6264.0 },
 };
 
 let ok = 0;
@@ -139,6 +152,7 @@ for (const [foglio, colonna, nome, atteso] of ATTESI) {
     const atteseD = DUBBI[nome];
     verifica(risultatoUsato(e, "prudente").fringeBenefitPeriodo === atteseD.prudente, `${descr}: prudente ${risultatoUsato(e, "prudente").fringeBenefitPeriodo}, atteso ${atteseD.prudente}`);
     verifica(risultatoUsato(e, "favorevole").fringeBenefitPeriodo === atteseD.favorevole, `${descr}: favorevole ${risultatoUsato(e, "favorevole").fringeBenefitPeriodo}, atteso ${atteseD.favorevole}`);
+    verifica(risultatoUsato(e).fringeBenefitPeriodo === atteseD.totali, `${descr}: nei totali ${risultatoUsato(e).fringeBenefitPeriodo}, atteso ${atteseD.totali}`);
     verifica(!e.avvisi.some((a) => a.startsWith("Caso dubbio")), `${descr}: avviso di caso dubbio ripetuto tra gli avvisi`);
   } else if (e.stato === "CALCOLATO") {
     verifica(!e.calcolo?.casoDubbio, `${descr}: caso dubbio inatteso ${JSON.stringify(e.calcolo?.casoDubbio?.codici)}`);
@@ -182,7 +196,7 @@ const REPORT = {
   "figli non so e somme mancanti": { situazione: "Calcolato, con dati da confermare", chi: "Cliente" },
   "nuova 2026 benzina": null,
   "solo aziendale documentato": null,
-  "restituito nel 2025": null,
+  "restituito nel 2025": { situazione: "Non assegnato nell'anno: date da confermare", chi: "Cliente" },
   "riassegnazione ante 2020": null, // caso dubbio: scelta dello studio, non dato mancante
 };
 for (const [nome, atteso] of Object.entries(REPORT)) {
@@ -196,6 +210,7 @@ for (const [nome, atteso] of Object.entries(REPORT)) {
     );
   }
 }
+verifica(problemiVeicolo(perNome.get("dati mancanti")).situazione === "Dati mancanti", "report: situazione dei soli dati mancanti");
 const mancantiG = problemiVeicolo(perNome.get("dati mancanti")).voci.map((v) => v.testo);
 verifica(mancantiG.includes("Manca: Modello e versione"), `report "dati mancanti": voci ${JSON.stringify(mancantiG)}`);
 
@@ -224,5 +239,190 @@ verifica(riletto.celle.get("A5") === "=1+1" && riletto.celle.get("B5") === 12.5,
 const limite = verificaSoglie(1000, 2026);
 verifica(limite.superaBase === false && verificaSoglie(1000.01, 2026).superaBase === true, "soglia 1.000 € al limite");
 verifica(verificaSoglie(2000, 2026).superaConFigli === false && verificaSoglie(2000.01, 2026).superaConFigli === true, "soglia 2.000 € al limite");
+
+// ── Dati sbagliati o incollati ───────────────────────────────────────────
+
+const base = new Map(ATTESI.map(([, , nome], i) => [nome, esiti[i].veicolo]));
+
+// Copia di un veicolo della scheda con alcuni valori cambiati.
+function variante(nome, valori, extra = {}) {
+  const v = base.get(nome);
+  return { ...v, ...extra, grezzo: { ...v.grezzo, ...valori } };
+}
+
+function valuta(veicoli, separati = null) {
+  const elenco = Array.isArray(veicoli) ? veicoli : [veicoli];
+  const rip = assegnatariRipetuti(elenco, separati);
+  const es = elenco.map((v, i) => valutaVeicolo(v, i, scheda, { righeAciPerId, ripetuti: rip, separati }));
+  const incroci = controlliIncrociati(es, 2026, separati);
+  applicaControlliIncrociati(es, incroci);
+  return { esiti: es, incroci };
+}
+
+const uno = (nome, valori, extra) => valuta(variante(nome, valori, extra)).esiti[0];
+const vociReport = (e) => (problemiVeicolo(e)?.voci ?? []).map((v) => v.testo);
+
+// Restituzione prima della consegna: errore e report, mai valore zero.
+{
+  const e = uno("nuova 2026 benzina", { dataConsegna: "20/01/2026", dataRestituzione: "30/06/2025" });
+  verifica(e.stato === "ERRORE" && e.risultato === null, `restituzione prima della consegna: ${e.stato}`);
+  verifica(
+    vociReport(e).some((t) => t.includes("restituzione (30/06/2025) anteriore alla data di consegna (20/01/2026)")),
+    `restituzione prima della consegna, report: ${JSON.stringify(vociReport(e))}`
+  );
+  const n = uno("autocarro", { dataConsegna: "01/02/2026", dataRestituzione: "31/01/2026" });
+  verifica(problemiVeicolo(n).chi === "Cliente e studio", "autocarro con restituzione prima della consegna: report al cliente e allo studio");
+  const stessoGiorno = uno("nuova 2026 benzina", { dataConsegna: "20/01/2026", dataRestituzione: "20/01/2026" });
+  verifica(stessoGiorno.stato === "CALCOLATO" && stessoGiorno.risultato.giorni === 1, "consegna e restituzione nello stesso giorno: 1 giorno");
+}
+
+// Colonna compilata senza targa: si legge e risulta da completare. Una
+// colonna davvero vuota, o con le sole scelte generiche, resta esclusa.
+{
+  const senza = { ...cartella, fogli: cartella.fogli.map((f) => ({ ...f, celle: new Map(f.celle) })) };
+  const foglio = senza.fogli.find((f) => f.nome === "Veicoli");
+  const rigaDi = (inizio) =>
+    Number([...foglio.celle].find(([ref, v]) => /^B\d+$/.test(ref) && String(v).startsWith(inizio))[0].slice(1));
+  foglio.celle.delete(`E${rigaDi("Targa")}`);
+  for (const ref of [...foglio.celle.keys()]) if (/^F\d+$/.test(ref) && Number(ref.slice(1)) >= rigaDi("Targa")) foglio.celle.delete(ref);
+  foglio.celle.set(`F${rigaDi("Rapporto con l'azienda")}`, "Dipendente");
+  const letta = leggiScheda(senza);
+  const v = letta.veicoli.find((x) => x.foglio === "Veicoli" && x.colonna === "E");
+  verifica(letta.veicoli.length === ATTESI.length - 1, `colonna senza targa: ${letta.veicoli.length} veicoli letti`);
+  const e = v && valuta(v).esiti[0];
+  verifica(e?.stato === "INCOMPLETO" && e.prep.mancanti.join() === "targa", `colonna senza targa: ${e?.stato} ${JSON.stringify(e?.prep.mancanti)}`);
+  verifica(e && vociReport(e).includes("Manca: Targa"), "colonna senza targa: assente dal report");
+}
+
+// CO2 impossibile: zero o troppo bassa per un'auto non ricaricabile.
+{
+  const zero = uno("CO2 2022", { co2: 0 });
+  verifica(zero.stato === "INCOMPLETO" && zero.prep.mancanti.join() === "co2", `CO2 zero su benzina: ${zero.stato}`);
+  verifica(vociReport(zero).some((t) => t.includes("nella scheda è scritto 0")), `CO2 zero, report: ${JSON.stringify(vociReport(zero))}`);
+  const co2 = (nome, valori) => uno(nome, valori).avvisi.some((a) => a.startsWith("Emissioni CO2 da verificare"));
+  verifica(co2("CO2 2022", { co2: 13 }) === true, "CO2 13 su benzina: non segnalata");
+  verifica(vociReport(uno("CO2 2022", { co2: 13 })).length === 1, "CO2 13 su benzina: assente dal report");
+  verifica(co2("CO2 2022", { co2: 60 }) === true && co2("CO2 2022", { co2: 61 }) === false, "CO2 su benzina: confine 60/61 g/km");
+  verifica(co2("elettrica CO2 senza emissioni", { co2: 120 }) === true, "CO2 120 su elettrica: non segnalata");
+  verifica(co2("elettrica CO2 senza emissioni", { co2: 0 }) === false, "CO2 0 su elettrica: segnalata a torto");
+  verifica(co2("salvaguardia PHEV", { co2: 30 }) === false, "CO2 30 su plug-in: segnalata a torto");
+  verifica(co2("nuova 2026 benzina", { co2: 13 }) === false, "CO2 13 fuori dal regime CO2: segnalata ma non serve");
+  const moto = { dataAtto: "02/04/2023", dataConsegna: "03/04/2023", immatricolazione: "01/04/2023", co2: 45 };
+  verifica(co2("moto alimentazione dalla scheda", moto) === false, "CO2 45 su moto: segnalata a torto");
+}
+
+// Plug-in in salvaguardia senza CO2: si calcola con la circolare, ma la CO2
+// va chiesta per avere entrambi gli importi.
+{
+  const e = uno("salvaguardia PHEV", { co2: null });
+  verifica(e.stato === "CALCOLATO" && risultatoUsato(e).fringeBenefitPeriodo === 1966.2, `plug-in senza CO2: ${e.stato}`);
+  verifica(vociReport(e).some((t) => t.startsWith("Manca: Emissioni CO2")), "plug-in senza CO2: assente dal report");
+}
+
+// Dati incollati: numeri scritti come testo, date impossibili, negativi.
+{
+  // Golf dal 20/01/2026: 3.958,62 meno le somme addebitate.
+  const somme = (v) => uno("nuova 2026 benzina", { sommeAddebitate: v }, { carburanteEscluso: true });
+  for (const [scritto, atteso] of [
+    ["1.200", 2758.62], ["1.200,00 €", 2758.62], ["1,200.00", 2758.62], ["1200", 2758.62], [1200, 2758.62],
+    ["1.234,5", 2724.12], ["12,50", 3946.12], ["12.50", 3946.12], ["0", 3958.62],
+  ]) {
+    const e = somme(scritto);
+    verifica(e.risultato?.fringeBenefitPeriodo === atteso, `somme "${scritto}": ${e.risultato?.fringeBenefitPeriodo}, atteso ${atteso}`);
+  }
+  for (const scritto of [-500, "-500", "cinquecento", "1.2.3"]) {
+    const e = somme(scritto);
+    verifica(e.stato === "INCOMPLETO" && e.prep.nonValidi.join() === "sommeAddebitate", `somme "${scritto}": ${e.stato}`);
+    verifica(problemiVeicolo(e).situazione === "Valori non validi", `somme "${scritto}": situazione ${problemiVeicolo(e).situazione}`);
+    verifica(vociReport(e).some((t) => t.includes(`«${scritto}»`)), `somme "${scritto}", report: ${JSON.stringify(vociReport(e))}`);
+  }
+  const consegna = (v) => uno("nuova 2026 benzina", { dataConsegna: v });
+  for (const [scritto, atteso] of [
+    ["20/01/2026", "2026-01-20"], ["20-1-2026", "2026-01-20"], ["20.01.2026", "2026-01-20"],
+    ["2026-01-20", "2026-01-20"], ["2026-01-20 00:00:00", "2026-01-20"], [46042, "2026-01-20"], [46042.5, "2026-01-20"],
+  ]) {
+    verifica(consegna(scritto).prep.dati.dataConsegna === atteso, `data "${scritto}": ${consegna(scritto).prep.dati.dataConsegna}`);
+  }
+  for (const [scritto, mostrato] of [["31/02/2026", "31/02/2026"], ["20/13/2026", "20/13/2026"], ["20/01/26", "20/01/26"], [2026, "18/07/1905"], ["20/01/2062", "20/01/2062"]]) {
+    const e = consegna(scritto);
+    verifica(e.stato === "INCOMPLETO" && e.prep.nonValidi.join() === "dataConsegna", `data "${scritto}": ${e.stato} ${JSON.stringify(e.prep.nonValidi)}`);
+    verifica(vociReport(e).some((t) => t.includes(`«${mostrato}»`)), `data "${scritto}", report: ${JSON.stringify(vociReport(e))}`);
+  }
+}
+
+// Somme addebitate: con le schede che non escludono il carburante va
+// ricordato di verificarlo; con le nuove no.
+{
+  const ricorda = (valori, extra) => uno("nuova 2026 benzina", valori, extra).avvisi.some((a) => a.includes("non devono comprendere il carburante"));
+  verifica(ricorda({ sommeAddebitate: 600 }, { carburanteEscluso: false }) === true, "carburante: promemoria assente");
+  verifica(ricorda({ sommeAddebitate: 600 }, { carburanteEscluso: true }) === false, "carburante: promemoria con la scheda nuova");
+  verifica(ricorda({ sommeAddebitate: 0 }, { carburanteEscluso: false }) === false, "carburante: promemoria senza somme");
+}
+
+// ── Nomi scritti in modo diverso ─────────────────────────────────────────
+
+for (const [a, b, uguali] of [
+  ["Rossi Mario", "MARIO  ROSSI", true],
+  ["D'Angelo Niccolò", "NICCOLO’ D’ANGELO", true],
+  ["De Luca Anna", "Anna Deluca", true],
+  ["Dell'Orto Gianni", "Gianni Dellorto", true],
+  ["Rossi, Mario", "Rossi Mario", true],
+  ["Rossi Mario", "Rossi Maria", false],
+  ["Rossi Mario", "Rossi Mario Luigi", false],
+  ["", "", true],
+]) {
+  verifica((chiaveNome(a) === chiaveNome(b)) === uguali, `nomi "${a}" e "${b}": [${chiaveNome(a)}] [${chiaveNome(b)}]`);
+}
+{
+  // 514,85 + 561,11 = 1.075,96: la soglia si supera solo sul totale.
+  const v = [
+    variante("preassegnazione temporanea", { nome: "Rossi Mario", dataRestituzione: "14/02/2026", dataConsegna: "01/01/2026" }),
+    variante("preassegnazione definitiva", { nome: "Mario Rossi" }),
+  ];
+  const uniti = valuta(v);
+  const t = [...totaliPerAssegnatario(uniti.esiti, 2026).values()];
+  verifica(t.length === 1 && t[0].totale === 1075.96 && t[0].soglie.superaBase === true, `nomi uniti: ${JSON.stringify(t)}`);
+  verifica(uniti.incroci.nomiUniti.length === 1 && uniti.incroci.nomiUniti[0].varianti.join() === "Rossi Mario,Mario Rossi", "nomi uniti: varianti non segnalate");
+  verifica(uniti.esiti.every((e) => e.avvisi.some((a) => a.includes("veicoli sommati come stessa persona"))), "nomi uniti: avviso assente");
+  const separati = new Set([chiaveNome("Rossi Mario")]);
+  const divisi = valuta(v, separati);
+  const d = [...totaliPerAssegnatario(divisi.esiti, 2026, undefined, separati).values()].map((x) => x.totale);
+  verifica(d.join() === "514.85,561.11", `nomi separati: ${JSON.stringify(d)}`);
+  verifica(valuta([v[0], variante("preassegnazione definitiva", { nome: "ROSSI  mario" })]).incroci.nomiUniti.length === 0, "maiuscole e spazi: segnalati come nomi diversi");
+}
+
+// ── Stessa targa su più colonne ──────────────────────────────────────────
+
+{
+  const golf = (nome, dal, al, targa = "GG111GG") =>
+    variante("nuova 2026 benzina", { targa, nome, dataConsegna: dal, dataRestituzione: al });
+  const persone = valuta([golf("Rossi Mario", "20/01/2026", "30/04/2026"), golf("Bianchi Luca", "01/03/2026", null, "gg 111 gg")]);
+  const [t] = persone.incroci.targhe;
+  const s0 = t?.sovrapposizioni[0];
+  verifica(s0 && s0.dal === "2026-03-01" && s0.al === "2026-04-30" && s0.giorni === 61 && !s0.stessaPersona, `giorni in comune: ${JSON.stringify(t)}`);
+  verifica(
+    vociReport(persone.esiti[0]).some((x) => x.includes("Bianchi Luca") && x.includes("61 giorni")),
+    `giorni in comune, report: ${JSON.stringify(vociReport(persone.esiti[0]))}`
+  );
+  const passaggio = valuta([golf("Rossi Mario", "20/01/2026", "30/04/2026"), golf("Bianchi Luca", "30/04/2026", null)]);
+  verifica(passaggio.incroci.targhe[0].sovrapposizioni.length === 0 && passaggio.incroci.targhe[0].verificabile, "passaggio nello stesso giorno: segnalato a torto");
+  verifica(passaggio.esiti.every((e) => problemiVeicolo(e) === null), "passaggio regolare: finito nel report");
+  const doppio = valuta([golf("Rossi Mario", "20/01/2026", null), golf("Mario Rossi", "20/01/2026", null)]);
+  verifica(doppio.incroci.targhe[0].sovrapposizioni[0]?.stessaPersona === true, "doppione della stessa persona non riconosciuto");
+  const senzaData = valuta([golf("Rossi Mario", null, null), golf("Bianchi Luca", "01/03/2026", null)]);
+  verifica(senzaData.incroci.targhe[0].verificabile === false, "targa ripetuta senza date: data per regolare");
+}
+
+// ── File con lo stesso nome ──────────────────────────────────────────────
+
+{
+  const con = (...targhe) => ({ veicoli: targhe.map((targa) => ({ grezzo: { targa } })) });
+  verifica(confrontaSchede(con("AA1", "AA2"), con("aa 1", "AA2", "AA3")) === "SOSTITUISCE", "stesse targhe più una: non riconosciuta come nuova versione");
+  verifica(confrontaSchede(con("AA1", "AA2"), con("BB1", "BB2")) === "DIVERSA", "targhe diverse: scambiata per una nuova versione");
+  verifica(confrontaSchede(con("AA1", "AA2", "AA3", "AA4"), con("AA4", "BB1", "BB2")) === "DIVERSA", "una sola targa in comune su tre: scambiata per una nuova versione");
+  verifica(confrontaSchede(con(), con("AA1")) === "SOSTITUISCE", "file prima vuoto: non sostituito");
+  verifica(confrontaSchede(con("AA1"), con()) === "DIVERSA", "file nuovo vuoto: ha sostituito quello compilato");
+}
+
 console.log(`Risultato: ${ok}/${ok + ko} verifiche superate.`);
 process.exit(ko === 0 ? 0 : 1);
