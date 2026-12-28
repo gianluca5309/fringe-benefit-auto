@@ -27,6 +27,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `package.json` — `"type": "module"`; `xlsx` come dev dependency solo per `tools/import-aci.js` (vedi sotto)
 - `importa.html` + `js/importa-ui.js` — pagina "Importa la scheda compilata dal cliente" (calcolo di tutti i veicoli di una scheda)
 - `js/xlsx-writer.js` — scrittura di un file .xlsx a un foglio (report dei veicoli da completare)
+- `js/conguaglio.js` — conguaglio di dicembre: differenza tra il valore dell'anno e il già assoggettato
 - `js/pdf-report.js` — PDF dei risultati: riepilogo compatto e calcolo dei singoli veicoli
 - `js/pdf-writer.js` — scrittura di un file PDF (testi, linee, tabelle) senza librerie
 - `js/formato.js` — importi, date ed etichette in italiano, condivisi tra pagina e PDF
@@ -34,6 +35,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `js/scheda.js` — interpretazione della scheda raccolta dati e preparazione degli input del motore (funzioni pure)
 - `test/scheda.test.js` + `test/fixtures/scheda-prova.xlsx` — test dell'importazione: `node test/scheda.test.js`
 - `test/pdf.test.js` — test dei PDF: `node test/pdf.test.js`
+- `test/conguaglio.test.js` — test del conguaglio: `node test/conguaglio.test.js`
 
 ## Importazione della scheda raccolta dati (Fase 3)
 
@@ -110,6 +112,17 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   doppione se la persona è la stessa, e indica i giorni; senza giorni in
   comune (o con il solo giorno del passaggio) è un normale cambio di
   assegnatario.
+- **Conguaglio di dicembre:** una tabella con una riga per dipendente (non
+  per veicolo: il cedolino è uno solo) in cui si scrive il fringe benefit
+  dell'auto già assoggettato nell'anno. La differenza è il totale 2026
+  della persona meno quell'importo; se è negativa va recuperata. Una
+  casella vuota non vale zero: senza importo non c'è differenza. Se il
+  totale può restare entro 1.000 €, o entro 2.000 € con figli a carico, una
+  nota lo ricorda, perché gli altri benefit del cedolino non sono noti. Gli
+  importi restano quando si aggiungono o sostituiscono file, ma non sono
+  salvati: prima di lasciare la pagina il browser chiede conferma. Se
+  inseriti, compaiono nei PDF (nel riepilogo al posto di valore annuo e
+  mensile) e nel CSV, una volta sola per persona.
 - **PDF:** "Riepilogo compatto" è una tabella con un veicolo per riga, in
   ordine alfabetico per persona, con il totale di chi ha più veicoli.
   "Calcoli di tutti i veicoli" ha una pagina per veicolo (due in alcuni

@@ -35,7 +35,9 @@ import {
   maggiorazioni,
   descrizioneModello,
   ruoloLettura,
+  notaSoglia,
 } from "./formato.js";
+import { calcolaConguagli, sommaConguagli, leggiImporto } from "./conguaglio.js";
 import { creaXlsx, STILI } from "./xlsx-writer.js";
 import { creaPdfCalcoli, creaPdfRiepilogo, contaEsiti } from "./pdf-report.js";
 import { ANNO_TABELLE_ACI } from "./config.js";
@@ -56,6 +58,10 @@ let righeAciPerId = null;
 // Nomi (chiaveNome) che lo studio ha indicato come persone diverse: non si
 // uniscono anche se differiscono solo per ordine, accenti o apostrofi.
 const nomiSeparati = new Set();
+
+// Fringe benefit già assoggettato nei cedolini: chiavePersona -> testo scritto
+// nella casella. Resta valido se si aggiungono o si sostituiscono file.
+const giaAssoggettati = new Map();
 
 // Stato calcolato su tutti i file validi:
 // { nomeFile, piuFile, voci: [{ veicolo, scheda, nomeFile }],
@@ -457,6 +463,78 @@ function renderTotaliPersona() {
     .join("");
 }
 
+// ── Conguaglio di dicembre ──────────────────────────────────────────────
+
+function conguagli() {
+  return calcolaConguagli(stato.totali, giaAssoggettati, stato.esiti);
+}
+
+function cellaDifferenza(c) {
+  if (!c.valido) return '<span class="esito errore">Importo non valido</span>';
+  if (c.differenza === null) return "—";
+  const importo = `<strong>${euro(c.differenza)}</strong>`;
+  if (c.differenza < 0) return `${importo}<div class="nota-soglia">assoggettato in più: da recuperare</div>`;
+  return c.differenza === 0 ? `${importo}<div class="nota-soglia">già a posto</div>` : importo;
+}
+
+function cellaNoteConguaglio(c) {
+  return [
+    c.daCompletare ? `Parziale: ${c.daCompletare} veicol${c.daCompletare === 1 ? "o" : "i"} da completare.` : "",
+    c.indici.some((i) => casoDubbio(stato.esiti[i])) ? "Contiene un caso dubbio: usato l'importo scelto sopra la tabella dei veicoli." : "",
+    notaSoglia(c) ?? "",
+  ].filter(Boolean).map(esc).join("<br>") || "—";
+}
+
+function totaliConguaglio(righe) {
+  const t = sommaConguagli(righe);
+  const valore = righe.reduce((s, c) => s + c.totale, 0);
+  const nota = t.inseriti === 0
+    ? "Nessun importo inserito"
+    : `Importi inseriti: ${t.inseriti} su ${t.dipendenti}` +
+      (t.daRecuperare > 0 ? `. Da assoggettare ${euro(t.daAssoggettare)}, da recuperare ${euro(t.daRecuperare)}` : "");
+  return `<tr>
+    <td colspan="2">Totale</td>
+    <td class="num">${euro(Math.round(valore * 100) / 100)}</td>
+    <td class="num">${t.inseriti ? euro(t.gia) : "—"}</td>
+    <td class="num">${t.inseriti ? euro(t.differenza) : "—"}</td>
+    <td>${esc(nota)}</td>
+  </tr>`;
+}
+
+function renderConguaglio() {
+  const righe = conguagli();
+  const tabella = $("tabella-conguaglio");
+  $("sezione-conguaglio").hidden = righe.length === 0;
+  tabella.querySelector("tbody").innerHTML = righe
+    .map((c) => {
+      const targhe = c.indici.map((i) => stato.esiti[i].prep.dati.targa ?? "targa mancante");
+      return `<tr data-chiave="${esc(c.chiave)}">
+        <td>${esc(c.nome)}</td>
+        <td class="mono">${[...new Set(targhe)].map(esc).join("<br>")}</td>
+        <td class="num">${euro(c.totale)}</td>
+        <td class="num"><input type="text" inputmode="decimal" autocomplete="off" aria-label="Già assoggettato nel 2026 a ${esc(c.nome)}" aria-invalid="${!c.valido}" value="${esc(giaAssoggettati.get(c.chiave) ?? "")}" /></td>
+        <td class="num differenza">${cellaDifferenza(c)}</td>
+        <td class="note">${cellaNoteConguaglio(c)}</td>
+      </tr>`;
+    })
+    .join("");
+  tabella.querySelector("tfoot").innerHTML = totaliConguaglio(righe);
+}
+
+// Aggiorna solo la riga in cui si scrive, senza ridisegnare le caselle.
+function aggiornaConguaglio(input) {
+  const riga = input.closest("tr");
+  const { chiave } = riga.dataset;
+  if (input.value.trim() === "") giaAssoggettati.delete(chiave);
+  else giaAssoggettati.set(chiave, input.value);
+  const righe = conguagli();
+  const c = righe.find((x) => x.chiave === chiave);
+  input.setAttribute("aria-invalid", String(!c.valido));
+  riga.querySelector(".differenza").innerHTML = cellaDifferenza(c);
+  riga.querySelector(".note").innerHTML = cellaNoteConguaglio(c);
+  $("tabella-conguaglio").querySelector("tfoot").innerHTML = totaliConguaglio(righe);
+}
+
 // Persone scritte in modo diverso e sommate insieme: vanno controllate, e
 // si possono tenere separate se sono davvero persone diverse.
 function avvisoNomiUniti() {
@@ -556,6 +634,7 @@ function render() {
     ? stato.esiti.map(rigaTabella).join("")
     : '<tr><td colspan="11" class="aiuto">Nessun veicolo compilato.</td></tr>';
   renderTotaliPersona();
+  renderConguaglio();
   const { daVedere, calcolati } = contaEsiti(stato.esiti, { scelte });
   const btnReport = $("btn-report-problemi");
   btnReport.textContent = daVedere
@@ -756,9 +835,14 @@ function esportaCsv() {
     "Caso dubbio", "Lettura usata", "Valore periodo più alto (EUR)",
     "Valore periodo più basso (EUR)", "Letture possibili",
     "Totale assegnatario (EUR)", "Supera 1.000 EUR", "Supera 2.000 EUR",
+    "Già assoggettato, per persona (EUR)", "Da assoggettare a dicembre, per persona (EUR)",
     "Figli a carico (scheda)", "Note",
   ];
+  // Il conguaglio è della persona: compare una volta sola, sul suo primo
+  // veicolo calcolato, così la colonna si può sommare.
+  const perPrimo = new Map(conguagli().map((c) => [c.primo, c]));
   const righe = stato.esiti.map((e) => {
+    const conguaglio = perPrimo.get(e.indice);
     const d = e.prep.dati;
     const r = e.stato === "CALCOLATO" ? usato(e) : null;
     const cd = casoDubbio(e);
@@ -798,6 +882,7 @@ function esportaCsv() {
       testoCsv(letture),
       g ? numCsv(g.totale) : "",
       sg ? (sg.superaBase ? "Sì" : "No") : "", sg ? (sg.superaConFigli ? "Sì" : "No") : "",
+      numCsv(conguaglio?.gia), numCsv(conguaglio?.differenza),
       testoCsv(d.figli ?? ""),
       testoCsv(note),
     ].join(";");
@@ -889,6 +974,7 @@ function contestoPdf() {
     scelte,
     separati: nomiSeparati,
     totali: stato.totali,
+    conguagli: conguagli(),
   };
 }
 
@@ -962,6 +1048,7 @@ function init() {
     elencoFile = [];
     costiManuali.clear();
     nomiSeparati.clear();
+    giaAssoggettati.clear();
     $("nome-azienda").value = "";
     $("esito-caricamento").innerHTML = "";
     ricostruisci();
@@ -992,6 +1079,29 @@ function init() {
     if (!nomiSeparati.delete(chiave)) nomiSeparati.add(chiave);
     calcolaTutto();
     render();
+  });
+
+  const conguaglio = $("tabella-conguaglio");
+  conguaglio.addEventListener("input", (ev) => aggiornaConguaglio(ev.target));
+  conguaglio.addEventListener("change", (ev) => {
+    const { valore } = leggiImporto(ev.target.value);
+    if (valore === null) return;
+    ev.target.value = valore.toLocaleString("it-IT", { minimumFractionDigits: 2, useGrouping: "always" });
+    aggiornaConguaglio(ev.target);
+  });
+  conguaglio.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    ev.preventDefault();
+    const caselle = [...conguaglio.querySelectorAll("input")];
+    const prossima = caselle[caselle.indexOf(ev.target) + 1];
+    if (prossima) prossima.focus();
+    else ev.target.blur();
+  });
+  conguaglio.addEventListener("focusin", (ev) => ev.target.select?.());
+  // Gli importi scritti a mano non sono salvati da nessuna parte: prima di
+  // chiudere o lasciare la pagina il browser chiede conferma.
+  window.addEventListener("beforeunload", (ev) => {
+    if (stato && giaAssoggettati.size > 0) ev.preventDefault();
   });
 
   $("tabella-veicoli").addEventListener("click", (ev) => {

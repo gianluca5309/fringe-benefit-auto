@@ -21,6 +21,7 @@ import { SCELTE_DEFAULT } from "../js/casi-dubbi.js";
 import { euro } from "../js/formato.js";
 import { DocumentoPdf, aCapo, larghezzaTesto } from "../js/pdf-writer.js";
 import { creaPdfCalcoli, creaPdfRiepilogo, contaEsiti } from "../js/pdf-report.js";
+import { calcolaConguagli } from "../js/conguaglio.js";
 
 const qui = dirname(fileURLToPath(import.meta.url));
 let ok = 0;
@@ -178,6 +179,33 @@ for (const e of calcolati) {
   const grande = pagina.testi.find((t) => t.testo === "Valore 2026");
   const valore = pagina.testi.find((t) => t.x === grande.x && t.y < grande.y && t.testo.includes("€"));
   verifica(valore?.testo === "3.049,20 €", `scelta sui casi dubbi: ${valore?.testo}`);
+}
+
+// Conguaglio di dicembre nei PDF: Rossi Mario, due auto, 5.709,35 meno
+// 5.000,00; Ferrari Luca 1.242,50 meno 1.500,00, da recuperare. Senza importi
+// inseriti il riepilogo resta com'era.
+{
+  const chiave = (nome) => [...ctx.totali].find(([, g]) => g.nome === nome)[0];
+  const inseriti = new Map([[chiave("Rossi Mario"), "5.000"], [chiave("Ferrari Luca"), "1500,00"]]);
+  const con = { ...ctx, conguagli: calcolaConguagli(ctx.totali, inseriti, esiti) };
+  const pdf = verificaDocumento("riepilogo con conguaglio", creaPdfRiepilogo(esiti, con));
+  const { testi } = pdf.pagine[0];
+  const riga = (t0) => {
+    const { y } = testi.find((t) => t.testo === t0);
+    return testi.filter((t) => t.y === y).map((t) => t.testo).join(" | ");
+  };
+  verifica(riga("Totale Rossi Mario, 2 veicoli").includes("5.709,35 € | 5.000,00 € | 709,35 €"), `conguaglio Rossi: ${riga("Totale Rossi Mario, 2 veicoli")}`);
+  verifica(riga("Ferrari Luca").includes("1.242,50 € | 1.500,00 € | -257,50 €"), `conguaglio Ferrari: ${riga("Ferrari Luca")}`);
+  verifica(riga("Costa Elena").includes("4.176,00 € | — | —"), `importo mancante: ${riga("Costa Elena")}`);
+  verifica(riga("Totale fringe benefit 2026").includes("6.500,00 € | 451,85 € | Da recuperare 257,50 €"), `totale conguaglio: ${riga("Totale fringe benefit 2026")}`);
+  verifica(pdf.pagine.length === 1 && testi.some((t) => t.testo === "A dicembre") && !testi.some((t) => t.testo === "Al mese"), "riepilogo con conguaglio: colonne");
+  const senza = leggiPdf(creaPdfRiepilogo(esiti, { ...ctx, conguagli: calcolaConguagli(ctx.totali, new Map(), esiti) })).testo;
+  verifica(senza === leggiPdf(creaPdfRiepilogo(esiti, ctx)).testo, "riepilogo senza importi: cambiato");
+
+  const di = (nome) => verificaDocumento(`calcolo con conguaglio ${nome}`, creaPdfCalcoli([calcolati.find((e) => e.prep.dati.nome === nome)], con)).testo;
+  verifica(/Valore 2026, 2 veicoli\n5\.709,35 €/.test(di("Rossi Mario")) && /Da assoggettare a dicembre\n709,35 €/.test(di("Rossi Mario")), "calcolo Rossi: conguaglio della persona");
+  verifica(/Assoggettato in più, da recuperare a dicembre\n257,50 €/.test(di("Ferrari Luca")), "calcolo Ferrari: importo da recuperare");
+  verifica(!di("Costa Elena").includes("Conguaglio di dicembre"), "calcolo senza importo inserito: conguaglio presente");
 }
 
 // Azienda grande: più pagine con l'intestazione ripetuta e nessun veicolo

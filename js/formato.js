@@ -66,3 +66,16 @@ export function ruoloLettura(cd, lettura) {
   if (lettura === cd.prudente) return "più alto";
   return lettura === cd.favorevole ? "più basso" : "intermedio";
 }
+
+// Avviso di un conguaglio (js/conguaglio.js) il cui totale può restare entro
+// una soglia di esenzione, oppure null.
+export function notaSoglia({ soglia, gia }) {
+  if (!soglia) return null;
+  const inizio = soglia.figli === null
+    ? "Se"
+    : soglia.figli === "Sì"
+      ? "Con i figli a carico dichiarati, se"
+      : "Se ha figli a carico e";
+  const recupero = gia > 0 ? ` e ${euro(gia)} da recuperare` : "";
+  return `${inizio} con gli altri benefit resta entro ${migliaia(soglia.importo)} €: niente da assoggettare${recupero}.`;
+}

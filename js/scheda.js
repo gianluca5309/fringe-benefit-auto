@@ -157,7 +157,7 @@ function data(v, date1904, massima) {
 // "1.200" = milleduecento) o all'inglese ("1,234.50"): con entrambi i
 // separatori l'ultimo è quello decimale. null se vuota, undefined se non
 // numerico.
-function numero(v) {
+export function numero(v) {
   if (testo(v) === null) return null;
   if (typeof v === "number") return v;
   if (typeof v !== "string") return undefined;

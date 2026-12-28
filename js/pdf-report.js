@@ -10,7 +10,9 @@
 //   elencoFile: [nomi dei file caricati],
 //   nomeFile: funzione esito -> nome del file del veicolo,
 //   scelte, separati, totali: gli stessi usati dalla pagina, così gli importi
-//     coincidono (vedi risultatoUsato e totaliPerAssegnatario)
+//     coincidono (vedi risultatoUsato e totaliPerAssegnatario),
+//   conguagli: righe di calcolaConguagli (js/conguaglio.js), facoltativo; il
+//     conguaglio compare solo se almeno un importo è stato inserito
 // }
 
 import { DocumentoPdf, aCapo, larghezzaTesto } from "./pdf-writer.js";
@@ -33,7 +35,9 @@ import {
   descrizioneModello,
   ruoloLettura,
   percento,
+  notaSoglia,
 } from "./formato.js";
+import { sommaConguagli } from "./conguaglio.js";
 import { SOGLIE_ESENZIONE } from "./config.js";
 
 const COLORI = {
@@ -282,6 +286,32 @@ function elencoCampi(foglio, campi) {
   }
 }
 
+// Differenza su dicembre, sul totale della persona.
+function sezioneConguaglio(foglio, c, persona, anno) {
+  foglio.titoletto("Conguaglio di dicembre", { seguito: 70 });
+  const veicoli = persona ? `, ${plurale(persona.calcolati + persona.daCompletare, "veicolo", "veicoli")}` : "";
+  foglio.tabella({
+    colonne: [
+      { titolo: "Fringe benefit dell'auto", larghezza: foglio.larghezza - 100 },
+      { titolo: "Importo", larghezza: 100, allinea: "destra" },
+    ],
+    righe: [
+      { celle: [`Valore ${anno}${veicoli}`, euro(c.totale)] },
+      { celle: [`Già assoggettato nei cedolini del ${anno}`, euro(c.gia)] },
+      {
+        celle: [c.differenza < 0 ? "Assoggettato in più, da recuperare a dicembre" : "Da assoggettare a dicembre", euro(Math.abs(c.differenza))],
+        grassetto: true,
+        sfondo: COLORI.fondo,
+      },
+    ],
+  });
+  const note = [c.daCompletare ? `Parziale: ${plurale(c.daCompletare, "veicolo", "veicoli")} da completare.` : null, notaSoglia(c)].filter(Boolean);
+  if (note.length) {
+    foglio.spazio(4);
+    foglio.paragrafo(note.join(" "), { corpo: 8.5, colore: COLORI.avviso });
+  }
+}
+
 function sezioneDubbio(foglio, { cd, lettura }, anno) {
   const piuCasi = cd.spiegazioni.length > 1;
   foglio.titoletto(`Caso dubbio: ${piuCasi ? "più punti della norma non chiariti" : cd.spiegazioni[0].titolo}`, {
@@ -407,6 +437,9 @@ function paginaVeicolo(foglio, e, ctx) {
     colore: COLORI.tenue,
   });
 
+  const conguaglio = ctx.conguagli?.find((c) => c.indici.includes(e.indice));
+  if (conguaglio && conguaglio.gia !== null) sezioneConguaglio(foglio, conguaglio, persona, anno);
+
   if (cd) sezioneDubbio(foglio, dati, anno);
 
   if (e.avvisi.length) {
@@ -491,7 +524,7 @@ function gruppiPerPersona(esiti, ctx) {
   const gruppi = new Map();
   for (const e of esiti) {
     const k = chiavePersona(e.veicolo.grezzo.nome, ctx.separati) || `senza nome ${e.indice}`;
-    if (!gruppi.has(k)) gruppi.set(k, { nome: e.prep.dati.nome ?? null, persona: ctx.totali.get(k) ?? null, esiti: [] });
+    if (!gruppi.has(k)) gruppi.set(k, { chiave: k, nome: e.prep.dati.nome ?? null, persona: ctx.totali.get(k) ?? null, esiti: [] });
     gruppi.get(k).esiti.push(e);
   }
   const consegna = (e) => e.prep.dati.dataConsegna ?? "9999";
@@ -546,6 +579,16 @@ function componiRiepilogo(esiti, ctx, margineV) {
     foglio.spazio(17);
   };
 
+  // Con il conguaglio le colonne del già assoggettato e di dicembre prendono
+  // il posto di valore annuo e mensile, che restano nei PDF singoli.
+  const somme = ctx.conguagli ? sommaConguagli(ctx.conguagli) : null;
+  const conConguaglio = somme !== null && somme.inseriti > 0;
+  const perChiave = new Map(conConguaglio ? ctx.conguagli.map((c) => [c.chiave, c]) : []);
+  // Celle degli importi: [valore annuo, valore, mensile] oppure [valore, già
+  // assoggettato, dicembre].
+  const importi = ({ annuo = "", valore, mensile = "", c = null }) =>
+    conConguaglio ? [valore, c ? euro(c.gia) : "", c ? euro(c.differenza) : ""] : [annuo, valore, mensile];
+
   const n = contaEsiti(esiti, ctx);
   riquadri(
     foglio,
@@ -566,6 +609,9 @@ function componiRiepilogo(esiti, ctx, margineV) {
         bordo: "#a9c8ec",
         colore: COLORI.accento,
       },
+      ...(conConguaglio
+        ? [{ etichetta: `Differenza su dicembre (${somme.inseriti} su ${somme.dipendenti} dipendenti)`, valore: euro(somme.differenza), quota: 1.7 }]
+        : []),
     ],
     { altezza: 34, corpoValore: 11 }
   );
@@ -584,9 +630,12 @@ function componiRiepilogo(esiti, ctx, margineV) {
               ...inizio,
               regimeCompatto(r),
               `${giornoMese(d.periodoInizio)} – ${giornoMese(d.periodoFine)}`,
-              euro(r.fringeBenefitAnnuoIntero),
-              euro(r.fringeBenefitPeriodo),
-              euro(r.fringeBenefitMensilePeriodo),
+              ...importi({
+                annuo: euro(r.fringeBenefitAnnuoIntero),
+                valore: euro(r.fringeBenefitPeriodo),
+                mensile: euro(r.fringeBenefitMensilePeriodo),
+                c: piuVeicoli ? null : perChiave.get(g.chiave),
+              }),
               piuVeicoli ? "vedi totale" : esitoSoglie(soglie),
               notaCompatta(e, dati),
             ]
@@ -599,9 +648,8 @@ function componiRiepilogo(esiti, ctx, margineV) {
       const { calcolati, daCompletare, totale, soglie } = g.persona;
       righe.push({
         celle: [
-          { testo: `Totale ${g.persona.nome}, ${plurale(calcolati + daCompletare, "veicolo", "veicoli")}`, colonne: 6 },
-          euro(totale),
-          "",
+          { testo: `Totale ${g.persona.nome}, ${plurale(calcolati + daCompletare, "veicolo", "veicoli")}`, colonne: 5 },
+          ...importi({ valore: euro(totale), c: perChiave.get(g.chiave) }),
           esitoSoglie(soglie),
           daCompletare ? `Parziale, ${daCompletare} da completare` : "",
         ],
@@ -612,7 +660,11 @@ function componiRiepilogo(esiti, ctx, margineV) {
   }
   if (righe.length) righe[righe.length - 1].unita = true;
   righe.push({
-    celle: [{ testo: `Totale fringe benefit ${anno}`, colonne: 6 }, euro(n.totale), "", "", ""],
+    celle: [
+      { testo: `Totale fringe benefit ${anno}`, colonne: 5 },
+      ...importi({ valore: euro(n.totale), c: somme }),
+      { testo: conConguaglio && somme.daRecuperare > 0 ? `Da recuperare ${euro(somme.daRecuperare)}` : "", colonne: 2 },
+    ],
     grassetto: true,
     sfondo: COLORI.fondo,
   });
@@ -623,10 +675,11 @@ function componiRiepilogo(esiti, ctx, margineV) {
     { titolo: "Modello", larghezza: 153 },
     { titolo: "Regime", larghezza: 97 },
     { titolo: `Periodo ${anno}`, larghezza: 63 },
-    { titolo: "Valore annuo", larghezza: 58, allinea: "destra" },
-    { titolo: `Valore ${anno}`, larghezza: 58, allinea: "destra" },
-    { titolo: "Al mese", larghezza: 48, allinea: "destra" },
-    { titolo: "Soglie", larghezza: 60 },
+    ...(conConguaglio
+      ? [`Valore ${anno}`, "Già assogg.", "A dicembre"]
+      : ["Valore annuo", `Valore ${anno}`, "Al mese"]
+    ).map((titolo) => ({ titolo, larghezza: 56, allinea: "destra" })),
+    { titolo: "Soglie", larghezza: 56 },
   ];
   const note = foglio.larghezza - fisse.reduce((s, c) => s + c.larghezza, 0);
   foglio.tabella({ colonne: [...fisse, { titolo: "Note", larghezza: note }], righe, corpo: 7.5, margineV });
@@ -637,6 +690,10 @@ function componiRiepilogo(esiti, ctx, margineV) {
     risultati.some((r) => r.maggiorazione5Applicata) ? "+5%: accessori pagati dall'azienda." : "",
     "Soglie: verificate sul totale dei veicoli di ogni persona, a cui vanno aggiunti gli altri benefit del cedolino. " +
       `Quella di ${migliaia(SOGLIE_ESENZIONE[anno].conFigli)} € vale solo con figli a carico.`,
+    conConguaglio
+      ? "A dicembre: valore dell'anno meno il già assoggettato, per dipendente; un importo negativo va recuperato e il trattino indica che manca il già assoggettato. " +
+        "Se il totale resta entro la soglia che spetta, non c'è niente da assoggettare e il già assoggettato va recuperato."
+      : "",
     n.dubbi ? "Casi dubbi: la norma ammette più letture. Gli altri importi e la spiegazione sono nel PDF del singolo veicolo." : "",
   ].filter(Boolean);
   foglio.spazio(6);

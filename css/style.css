@@ -264,6 +264,26 @@ textarea {
   justify-content: flex-end;
 }
 
+/* Conguaglio di dicembre: una casella per dipendente. */
+#sezione-conguaglio .nota-scarichi {
+  margin: 0 0 0.7rem;
+}
+
+#tabella-conguaglio input {
+  width: 8.5rem;
+  text-align: right;
+}
+
+#tabella-conguaglio input[aria-invalid="true"] {
+  border-color: var(--error-text);
+  background: var(--error-bg);
+}
+
+#tabella-conguaglio tfoot td {
+  font-weight: 600;
+  background: var(--surface-secondary);
+}
+
 /* Pulsanti di scarico della pagina di importazione. */
 .scarichi {
   display: flex;
