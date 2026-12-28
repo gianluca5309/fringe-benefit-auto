@@ -183,7 +183,7 @@ colonna Note del file dei risultati mostrano una sola riga
 
 | Caso | Letture | Nei totali | Opzione del motore |
 |---|---|---|---|
-| Auto ordinata entro il 31/12/2024 con immatricolazione, contratto e consegna nel 2025, elettrica, plug-in o termica oltre 190 g/km (`SALVAGUARDIA_2025`) | percentuali per alimentazione se più basse (circ. AdE 10/E/2025) / percentuali CO2 (comma 48-bis alla lettera) | circolare (più basso) | `letturaSalvaguardia2025`: `ALIMENTAZIONE` (default) / `CO2` |
+| Auto ordinata entro il 31/12/2024 con immatricolazione, contratto e consegna nel 2025, elettrica, plug-in o termica oltre 190 g/km (`SALVAGUARDIA_2025`) | percentuali CO2 (comma 48-bis alla lettera) / percentuali per alimentazione se più basse (circ. AdE 10/E/2025) | percentuali CO2 (più alto) | `letturaSalvaguardia2025`: `CO2` (default) / `ALIMENTAZIONE` |
 | Contratto stipulato entro il 30/06/2020, auto poi riassegnata ad altro dipendente (`RIASSEGNAZIONE_ANTE_2020`) | il 30% segue il veicolo / la riassegnazione è un nuovo contratto | più alto | `letturaRiassegnazioneAnte2020`: `CONTINUITA` (default) / `NUOVO_CONTRATTO` |
 | Auto immatricolata prima del 01/07/2020 che per date ricade nel regime CO2 (`IMMATRICOLATA_ANTE_07_2020`) | regime CO2 / regime per alimentazione | più alto | `letturaImmatricolateAnte2020`: `CO2` (default) / `ALIMENTAZIONE` |
 | Contratto stipulato entro il 30/06/2020, forfait 30%, con auto oltre i cinque anni o accessori pagati dall'azienda (`MAGGIORAZIONI_ANTE_2020`) | 30% senza maggiorazioni / 30% con +50% e +5% | più alto | `letturaMaggiorazioniAnte2020`: `NO` (default) / `SI` |
@@ -194,7 +194,9 @@ colonna Note del file dei risultati mostrano una sola riga
   ritiene però applicabili le percentuali nuove, se più favorevoli, quando
   immatricolazione, contratto e consegna sono tutti dal 01/01/2025. La
   circolare riguarda le consegne del primo semestre 2025 e il decreto non
-  riprende la precisazione.
+  riprende la precisazione. Nei totali valgono le percentuali CO2: il
+  decreto è successivo e prevale sulla circolare. Una plug-in senza CO2 è
+  quindi da completare.
 - **Riassegnazione:** la continuità è prevista espressamente solo per il
   regime transitorio CO2. La proroga allo stesso dipendente non è in dubbio.
 - **Immatricolazione:** la "nuova immatricolazione" del regime CO2 è quella

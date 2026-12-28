@@ -38,7 +38,7 @@ const ATTESI = [
   ["Veicoli", "F", "ante 2020 diesel", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["MAGGIORAZIONI_ANTE_2020"]}],
   ["Veicoli", "G", "CO2 2022", {"stato": "CALCOLATO", "regime": "B", "m50": false, "m5": false}],
   ["Veicoli", "H", "CO2 2020 +50 +5", {"stato": "CALCOLATO", "regime": "B", "m50": true, "m5": true}],
-  ["Veicoli", "I", "salvaguardia PHEV", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false, "dubbio": ["SALVAGUARDIA_2025"]}],
+  ["Veicoli", "I", "salvaguardia PHEV", {"stato": "CALCOLATO", "regime": "B", "m50": false, "m5": false, "dubbio": ["SALVAGUARDIA_2025"]}],
   ["Veicoli", "J", "consegna 2025 ordine 2025", {"stato": "CALCOLATO", "regime": "C", "m50": false, "m5": false}],
   ["Veicoli", "K", "riassegnazione CO2", {"stato": "CALCOLATO", "regime": "B", "m50": false, "m5": false}],
   ["Veicoli", "L", "proroga ante 2020", {"stato": "CALCOLATO", "regime": "A", "m50": false, "m5": false, "dubbio": ["MAGGIORAZIONI_ANTE_2020"]}],
@@ -86,7 +86,7 @@ const IMPORTI = {
 const DUBBI = {
   "ante 2020 diesel": { prudente: 4573.8, favorevole: 3049.2, totali: 4573.8 },
   "proroga ante 2020": { prudente: 4573.8, favorevole: 3049.2, totali: 4573.8 },
-  "salvaguardia PHEV": { prudente: 2457.75, favorevole: 1966.2, totali: 1966.2 },
+  "salvaguardia PHEV": { prudente: 2457.75, favorevole: 1966.2, totali: 2457.75 },
   "riassegnazione ante 2020": { prudente: 6369.9, favorevole: 2547.96, totali: 6369.9 },
   "immatricolata 2019 concessa 2021": { prudente: 6264.0, favorevole: 3758.4, totali: 6264.0 },
 };
@@ -311,11 +311,11 @@ const vociReport = (e) => (problemiVeicolo(e)?.voci ?? []).map((v) => v.testo);
   verifica(co2("moto alimentazione dalla scheda", moto) === false, "CO2 45 su moto: segnalata a torto");
 }
 
-// Plug-in in salvaguardia senza CO2: si calcola con la circolare, ma la CO2
-// va chiesta per avere entrambi gli importi.
+// Plug-in in salvaguardia senza CO2: serve per le percentuali CO2, quelle
+// usate nei totali, quindi il veicolo è da completare.
 {
   const e = uno("salvaguardia PHEV", { co2: null });
-  verifica(e.stato === "CALCOLATO" && risultatoUsato(e).fringeBenefitPeriodo === 1966.2, `plug-in senza CO2: ${e.stato}`);
+  verifica(e.stato === "INCOMPLETO" && e.prep.mancanti.join() === "co2", `plug-in senza CO2: ${e.stato} ${e.prep.mancanti}`);
   verifica(vociReport(e).some((t) => t.startsWith("Manca: Emissioni CO2")), "plug-in senza CO2: assente dal report");
 }
 

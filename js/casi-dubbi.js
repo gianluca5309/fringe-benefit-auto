@@ -19,7 +19,7 @@ import { computeFringeBenefit } from "./engine.js";
 // Tipi di caso dubbio, con l'opzione del motore che ne sceglie la lettura.
 // L'ordine è quello di visualizzazione.
 const TIPI = [
-  { codice: "SALVAGUARDIA_2025", opzione: "letturaSalvaguardia2025", valori: ["ALIMENTAZIONE", "CO2"] },
+  { codice: "SALVAGUARDIA_2025", opzione: "letturaSalvaguardia2025", valori: ["CO2", "ALIMENTAZIONE"] },
   { codice: "RIASSEGNAZIONE_ANTE_2020", opzione: "letturaRiassegnazioneAnte2020", valori: ["CONTINUITA", "NUOVO_CONTRATTO"] },
   { codice: "IMMATRICOLATA_ANTE_07_2020", opzione: "letturaImmatricolateAnte2020", valori: ["CO2", "ALIMENTAZIONE"] },
   { codice: "MAGGIORAZIONI_ANTE_2020", opzione: "letturaMaggiorazioniAnte2020", valori: ["NO", "SI"] },
@@ -37,9 +37,9 @@ function chiaveCombinazione(c) {
 
 // Valore usato nei totali per ogni tipo di caso, salvo scelta diversa dello
 // studio: "prudente" (importo più alto) o "favorevole" (importo più basso).
-// Per la salvaguardia 2025 vale la lettura indicata dalla circ. 10/E/2025.
+// Per la salvaguardia 2025 "prudente" sono le percentuali CO2 del comma 48-bis.
 export const SCELTE_DEFAULT = {
-  SALVAGUARDIA_2025: "favorevole",
+  SALVAGUARDIA_2025: "prudente",
   RIASSEGNAZIONE_ANTE_2020: "prudente",
   IMMATRICOLATA_ANTE_07_2020: "prudente",
   MAGGIORAZIONI_ANTE_2020: "prudente",
@@ -60,8 +60,8 @@ export const SPIEGAZIONI = {
       "Per le auto ordinate entro il 31 dicembre 2024 e consegnate nel 2025 il comma 48-bis della L. 207/2024 conserva le percentuali in base alla CO2.",
       "La circolare AdE 10/E del 2025 precisa però che, se anche immatricolazione, contratto e consegna cadono nel 2025, si applicano le percentuali nuove quando sono più basse: 10% per le elettriche, 20% per le plug-in, 50% per le termiche oltre 190 g/km. La circolare si riferisce alle consegne del primo semestre 2025.",
       "Il D.Lgs. 148/2026 ha riscritto il comma 48-bis e lo ha esteso a tutto il 2025, senza riprendere questa precisazione.",
-      "Prima lettura: percentuali nuove, come indicato dalla circolare. È l'unica indicazione ufficiale.",
-      "Seconda lettura: percentuali CO2, seguendo alla lettera il comma 48-bis.",
+      "Prima lettura: percentuali CO2, come scrive il comma 48-bis. Il decreto è successivo alla circolare e prevale su di essa.",
+      "Seconda lettura: percentuali nuove, come indicato dalla circolare. L'Agenzia non l'ha ancora aggiornata dopo il decreto.",
     ],
     scelte: {
       favorevole: "Percentuali nuove, come da circolare 10/E (importo più basso)",

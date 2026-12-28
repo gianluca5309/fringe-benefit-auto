@@ -87,17 +87,17 @@ export const IMMATRICOLAZIONE_NUOVA_DAL = "2020-07-01";
 //   immatricolazione, contratto e consegna nel 2025, per il quale le
 //   percentuali per alimentazione sono più basse di quelle CO2 (elettriche,
 //   plug-in, termiche oltre 190 g/km).
+//     "CO2"             percentuali CO2, seguendo alla lettera il comma
+//                       48-bis riscritto dal D.Lgs. 148/2026, successivo
+//                       alla circolare, che non ne riprende la precisazione;
 //     "ALIMENTAZIONE"   percentuali per alimentazione, come ritenuto dalla
 //                       circ. AdE 10/E/2025 per le consegne del primo
-//                       semestre 2025: è l'unica indicazione ufficiale;
-//     "CO2"             percentuali CO2, seguendo alla lettera il comma
-//                       48-bis riscritto dal D.Lgs. 148/2026, che non
-//                       riprende la precisazione della circolare.
+//                       semestre 2025.
 export const LETTURE_DEFAULT_CASI_DUBBI = {
   riassegnazioneAnte2020: "CONTINUITA",
   immatricolateAnte2020: "CO2",
   maggiorazioniAnte2020: "NO",
-  salvaguardia2025: "ALIMENTAZIONE",
+  salvaguardia2025: "CO2",
 };
 
 // ─────────────────────────────────────────────────────────────────────────

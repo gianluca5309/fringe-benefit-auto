@@ -1207,18 +1207,18 @@ function salvaguardia2025(overrides = {}) {
   });
 }
 
-// T49 — elettrica: 10% (circ. 10/E/2025) = 750,00, usata nei totali; 25%
-// (comma 48-bis alla lettera) = 1.875,00. Plug-in: 20% = 1.500,00.
-test("T49", "salvaguardia 2025, elettrica e plug-in: caso dubbio, nei totali 10% e 20%", () => {
+// T49 — elettrica: 25% (comma 48-bis alla lettera) = 1.875,00, usata nei
+// totali; 10% (circ. 10/E/2025) = 750,00. Plug-in: 20% = 1.500,00.
+test("T49", "salvaguardia 2025, elettrica e plug-in: caso dubbio, nei totali le percentuali CO2", () => {
   const bev = calcolaConCasiDubbi(salvaguardia2025({ alimentazione: "BEV", co2: 0 }));
   const phev = calcolaConCasiDubbi(salvaguardia2025({ alimentazione: "PHEV", co2: 30 }));
   const importi = (c) => [
     risultatoScelto(c).fringeBenefitPeriodo,
-    risultatoScelto(c, "prudente").fringeBenefitPeriodo,
+    risultatoScelto(c, "favorevole").fringeBenefitPeriodo,
     c.casoDubbio?.codici.join(),
   ].join(" / ");
   const ottenuto = `BEV ${importi(bev)}; PHEV ${importi(phev)}`;
-  const atteso = "BEV 750 / 1875 / SALVAGUARDIA_2025; PHEV 1500 / 1875 / SALVAGUARDIA_2025";
+  const atteso = "BEV 1875 / 750 / SALVAGUARDIA_2025; PHEV 1875 / 1500 / SALVAGUARDIA_2025";
   return {
     pass: ottenuto === atteso,
     instances: [
@@ -1231,19 +1231,19 @@ test("T49", "salvaguardia 2025, elettrica e plug-in: caso dubbio, nei totali 10%
 });
 
 // T50 — termica: fino a 190 g/km il 50% non conviene e resta il regime CO2;
-// oltre, 50% = 3.750,00 contro 60% = 4.500,00.
-test("T50", "salvaguardia 2025, termica: 190 g/km nessun dubbio, 191 g/km 3.750,00 / 4.500,00", () => {
+// oltre, 60% = 4.500,00 nei totali contro 50% = 3.750,00.
+test("T50", "salvaguardia 2025, termica: 190 g/km nessun dubbio, 191 g/km 4.500,00 / 3.750,00", () => {
   const a = calcolaConCasiDubbi(salvaguardia2025({ co2: 190 }));
   const b = calcolaConCasiDubbi(salvaguardia2025({ co2: 191 }));
   const pass =
     a.casoDubbio === null && a.risultato.regime === "B" && a.risultato.coefficiente === 0.5 &&
-    risultatoScelto(b).fringeBenefitPeriodo === 3750 &&
-    risultatoScelto(b, "prudente").fringeBenefitPeriodo === 4500;
+    risultatoScelto(b).fringeBenefitPeriodo === 4500 &&
+    risultatoScelto(b, "favorevole").fringeBenefitPeriodo === 3750;
   return {
     pass,
     instances: [istanza(a.risultato), istanza(b.risultato, { warningsAttesi: ["Caso dubbio"] })],
-    atteso: "190: regime=B 50% senza dubbio; 191: 3750.00 nei totali, 4500.00 l'altra lettura",
-    ottenuto: `190: regime=${a.risultato.regime} ${a.risultato.coefficiente}; 191: ${risultatoScelto(b).fringeBenefitPeriodo} / ${risultatoScelto(b, "prudente").fringeBenefitPeriodo}`,
+    atteso: "190: regime=B 50% senza dubbio; 191: 4500.00 nei totali, 3750.00 l'altra lettura",
+    ottenuto: `190: regime=${a.risultato.regime} ${a.risultato.coefficiente}; 191: ${risultatoScelto(b).fringeBenefitPeriodo} / ${risultatoScelto(b, "favorevole").fringeBenefitPeriodo}`,
   };
 });
 
@@ -1259,7 +1259,7 @@ test("T51", "salvaguardia 2025: un requisito nel 2024 -> regime CO2 senza dubbio
   const pass =
     contratto.regime === "B" && contratto.casiDubbi.length === 0 &&
     immatricolazione.regime === "B" && immatricolazione.casiDubbi.length === 0 &&
-    confine.regime === "C" && confine.casiDubbi.join() === "SALVAGUARDIA_2025";
+    confine.regime === "B" && confine.casiDubbi.join() === "SALVAGUARDIA_2025";
   return {
     pass,
     instances: [istanza(contratto), istanza(immatricolazione), istanza(confine, { warningsAttesi: ["Caso dubbio"] })],
