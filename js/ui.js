@@ -6,7 +6,7 @@
 // così i valori inseriti non si perdono muovendosi avanti e indietro tra
 // i passi, senza bisogno di un oggetto di stato parallelo per ogni campo.
 
-import { calcolaConCasiDubbi, letturaScelta } from "./casi-dubbi.js";
+import { calcolaConCasiDubbi, letturaScelta, testoStessoImporto } from "./casi-dubbi.js";
 import { ANNO_TABELLE_ACI } from "./config.js";
 import { loadAciData, cercaAci, debounce } from "./aci.js";
 import { allineaPeriodoAllaConsegna } from "./periodo.js";
@@ -481,7 +481,9 @@ function renderRisultato(calcolo, notaPeriodo = null) {
 
   const cd = calcolo.casoDubbio;
   if (!cd) {
-    el.innerHTML = nota + htmlSingolo(r);
+    const stesso = calcolo.stessoImporto;
+    const riga = stesso ? `<p class="aiuto">${escapeHtml(testoStessoImporto(stesso))}</p>` : "";
+    el.innerHTML = nota + riga + htmlSingolo(r, Boolean(stesso));
     return;
   }
 
@@ -542,9 +544,9 @@ function nomeRegime(regime) {
   return { A: "Ante luglio 2020", B: "Regime CO2", C: "Per alimentazione", E: "Uso aziendale" }[regime] ?? regime;
 }
 
-// Risultato di una singola lettura (o del caso normale). In un caso dubbio
-// gli avvisi che ripetono la spiegazione non si mostrano di nuovo.
-function htmlSingolo(r, inCasoDubbio = false) {
+// Risultato di una singola lettura (o del caso normale). Quando la
+// spiegazione è già mostrata a parte, gli avvisi che la ripetono si tolgono.
+function htmlSingolo(r, spiegatoAParte = false) {
   let html = "";
 
   html += `<div class="esito-principale">
@@ -615,7 +617,7 @@ function htmlSingolo(r, inCasoDubbio = false) {
     </div>`;
   }
 
-  const avvisi = (r.warnings ?? []).filter((w) => !inCasoDubbio || !w.startsWith("Caso dubbio"));
+  const avvisi = (r.warnings ?? []).filter((w) => !spiegatoAParte || !w.startsWith("Caso dubbio"));
   if (avvisi.length > 0) {
     html += `<div class="riquadro warning"><h4>Avvisi da verificare manualmente</h4><ul>${avvisi.map((w) => `<li>${escapeHtml(messaggioLeggibile(w))}</li>`).join("")}</ul></div>`;
   }

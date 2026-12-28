@@ -837,6 +837,13 @@ fieldset.gruppo-dubbio legend {
   margin-left: 0.25rem;
 }
 
+/* Più letture possibili ma stesso importo: una riga, niente da scegliere. */
+table.riepilogo-veicoli tr.riga-stesso-importo > td {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  padding-top: 0;
+}
+
 table.riepilogo-veicoli tr.riga-dubbio > td {
   background: var(--dubbio-bg);
   color: var(--text);

@@ -13,7 +13,7 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `js/config.js` — parametri normativi e flag interpretativi
 - `js/engine.js` — motore di calcolo (funzioni pure, zero DOM)
 - `js/casi-dubbi.js` — casi in cui la norma ammette più letture: calcolo di tutte le letture e spiegazione
-- `test/cases.js` — unica fonte dei 56 casi di test e dell'asserzione automatica
+- `test/cases.js` — unica fonte dei 60 casi di test e dell'asserzione automatica
 - `test/run-tests.js` — runner Node senza dipendenze: `node test/run-tests.js`
 - `test/engine.test.html` — stesso set di casi eseguibile nel browser
 - `data-input/` — i 16 file .xlsx scaricati da aci.it (tabelle ACI 2026), input dell'import
@@ -139,7 +139,8 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   o va corretto, chi deve intervenire (cliente o studio). Comprende i file
   e i fogli non letti e i veicoli calcolati con un'ipotesi da confermare
   o con un dato da verificare (somme addebitate o rapporto non indicati,
-  accessori senza descrizione, CO2 impossibile, giorni in comune, proroghe
+  accessori senza descrizione o pagati dal dipendente, somme addebitate nel
+  regime CO2, CO2 impossibile, giorni in comune, proroghe
   con la data del rinnovo). I casi dubbi non ci sono: sono una scelta dello studio.
   Classificazione in `problemiVeicolo` (`js/scheda.js`).
 - **Casi dubbi:** vedi la sezione dedicata. Nella tabella compaiono con
@@ -173,11 +174,18 @@ spetta allo studio, separata per ogni tipo di caso (un'auto può ricadere in
 più casi insieme). Nei totali entra, salvo scelta diversa
 (`SCELTE_DEFAULT`), l'importo indicato in tabella.
 
+Se tutte le letture sono calcolabili e danno lo stesso valore del periodo e
+lo stesso valore annuo, non c'è niente da scegliere: `casoDubbio` è `null`,
+`stessoImporto` riporta le letture e le pagine, il PDF del veicolo e la
+colonna Note del file dei risultati mostrano una sola riga
+(`testoStessoImporto`). Succede con le auto immatricolate prima del
+01/07/2020 con CO2 tra 161 e 190 g/km: 50% in entrambi i regimi.
+
 | Caso | Letture | Nei totali | Opzione del motore |
 |---|---|---|---|
 | Auto ordinata entro il 31/12/2024 con immatricolazione, contratto e consegna nel 2025, elettrica, plug-in o termica oltre 190 g/km (`SALVAGUARDIA_2025`) | percentuali per alimentazione se più basse (circ. AdE 10/E/2025) / percentuali CO2 (comma 48-bis alla lettera) | circolare (più basso) | `letturaSalvaguardia2025`: `ALIMENTAZIONE` (default) / `CO2` |
 | Contratto stipulato entro il 30/06/2020, auto poi riassegnata ad altro dipendente (`RIASSEGNAZIONE_ANTE_2020`) | il 30% segue il veicolo / la riassegnazione è un nuovo contratto | più alto | `letturaRiassegnazioneAnte2020`: `CONTINUITA` (default) / `NUOVO_CONTRATTO` |
-| Auto immatricolata prima del 01/07/2020 che per date ricade nel regime CO2 (`IMMATRICOLATA_ANTE_07_2020`) | regime CO2 / regime per alimentazione (terza lettura, valore normale, non calcolata) | più alto | `letturaImmatricolateAnte2020`: `CO2` (default) / `ALIMENTAZIONE` |
+| Auto immatricolata prima del 01/07/2020 che per date ricade nel regime CO2 (`IMMATRICOLATA_ANTE_07_2020`) | regime CO2 / regime per alimentazione | più alto | `letturaImmatricolateAnte2020`: `CO2` (default) / `ALIMENTAZIONE` |
 | Contratto stipulato entro il 30/06/2020, forfait 30%, con auto oltre i cinque anni o accessori pagati dall'azienda (`MAGGIORAZIONI_ANTE_2020`) | 30% senza maggiorazioni / 30% con +50% e +5% | più alto | `letturaMaggiorazioniAnte2020`: `NO` (default) / `SI` |
 
 - **Salvaguardia 2025:** il comma 48-bis (art. 1 L. 207/2024, sostituito
@@ -190,7 +198,10 @@ più casi insieme). Nei totali entra, salvo scelta diversa
 - **Riassegnazione:** la continuità è prevista espressamente solo per il
   regime transitorio CO2. La proroga allo stesso dipendente non è in dubbio.
 - **Immatricolazione:** la "nuova immatricolazione" del regime CO2 è quella
-  dal 01/07/2020 (ris. AdE 46/E/2020).
+  dal 01/07/2020 (ris. AdE 46/E/2020). Fino al 2025 l'Agenzia applicava a
+  queste auto il valore normale; secondo i commenti al D.Lgs. 148/2026 dal
+  2026 il forfait vale per tutte le auto in uso promiscuo, senza prassi
+  ufficiale.
 - **Maggiorazioni:** il decreto le prevede per il regime per alimentazione
   e per quello CO2 (art. 2 c. 1, 3 e 4) e non nomina i contratti fino al
   30/06/2020 (art. 1 c. 633 L. 160/2019).
@@ -205,6 +216,23 @@ nei commenti (maggiorazioni sul valore lordo, somme sottratte alla fine),
 che dà l'importo più alto. Quando ci sono somme trattenute e almeno una
 maggiorazione, il risultato riporta in `valoreTrattenuteAlNetto` il valore
 secondo la lettura letterale e un avviso con i due importi.
+
+### Accessori pagati dal dipendente e somme addebitate (segnalazioni)
+
+Due avvisi del motore, che non cambiano l'importo:
+
+- **Accessori pagati dal dipendente:** la norma esclude il 5% solo per gli
+  accessori "acquistati direttamente" dal lavoratore. Con questa risposta il
+  5% non è applicato e l'avviso chiede di controllare che la fattura del
+  fornitore sia intestata a lui: con trattenute in busta o pagamento al
+  noleggiatore il 5% è dovuto.
+- **Somme addebitate nel regime CO2:** l'art. 2 c. 4 D.Lgs. 148/2026
+  richiama per questi veicoli solo la maggiorazione per gli accessori, non
+  lo scomputo delle somme trattenute per accessori e allestimenti, che la
+  risposta AdE 233/2025 escludeva. L'avviso chiede se la cifra comprende
+  optional; il motore continua a sottrarla tutta.
+
+Entrambi compaiono nel report dei veicoli da completare o verificare.
 
 ## Periodo d'imposta
 

@@ -7,7 +7,9 @@
 // elimina quelle che portano allo stesso risultato e indica la lettura
 // prudente (importo più alto) e quella favorevole (importo più basso). La
 // scelta resta allo studio, separata per ogni tipo di caso: le pagine
-// mostrano sempre tutti i valori e la spiegazione.
+// mostrano sempre tutti i valori e la spiegazione. Se tutte le letture danno
+// lo stesso importo non c'è niente da scegliere: il veicolo non è un caso
+// dubbio e le pagine lo dicono in una riga (stessoImporto).
 //
 // Funzioni pure, zero DOM: usate dalla pagina di importazione, dal
 // calcolatore manuale e dai test.
@@ -80,11 +82,11 @@ export const SPIEGAZIONI = {
   IMMATRICOLATA_ANTE_07_2020: {
     titolo: "Auto immatricolata prima del 1° luglio 2020 e concessa in uso promiscuo dopo",
     perche: [
-      "Il regime CO2 della legge di Bilancio 2020 valeva solo per i veicoli di nuova immatricolazione, cioè immatricolati dal 1° luglio 2020 (ris. AdE 46/E/2020). Per le auto immatricolate prima e assegnate dopo, l'Agenzia escludeva il forfait e applicava il valore normale.",
+      "Il regime CO2 della legge di Bilancio 2020 valeva solo per i veicoli di nuova immatricolazione, cioè immatricolati dal 1° luglio 2020 (ris. AdE 46/E/2020). Per le auto immatricolate prima e assegnate dopo, fino al 2025 l'Agenzia escludeva il forfait e applicava il valore normale.",
       "Dal 2026 il D.Lgs. 148/2026 conserva il regime CO2 per le auto concesse dal 1° luglio 2020 al 31 dicembre 2024 (e per quelle ordinate entro il 2024 e consegnate nel 2025), ma non dice se vale anche per queste auto.",
       "Prima lettura: regime CO2, come per le altre auto concesse nello stesso periodo.",
       "Seconda lettura: regime per alimentazione, perché l'auto non è mai rientrata nel regime CO2 e dal 2026 il requisito della nuova immatricolazione non esiste più.",
-      "Esiste anche una terza lettura, il valore normale indicato dall'Agenzia fino al 2025: questo strumento non lo calcola.",
+      "Il valore normale non è tra le letture: secondo i commenti al D.Lgs. 148/2026, dal 2026 il forfait vale per tutte le auto in uso promiscuo. L'Agenzia non si è ancora pronunciata.",
       "Con entrambe le letture si applica il +50%, perché l'auto ha più di cinque anni.",
     ],
     scelte: SCELTE_GENERICHE,
@@ -149,7 +151,9 @@ function motivoNonCalcolabile(r) {
 //     favorevole: lettura calcolabile con l'importo più basso,
 //     completo: false se almeno una lettura non è calcolabile,
 //     perCombinazione: Map(combinazione -> lettura),
-//   }
+//   },
+//   stessoImporto: null | { codici, spiegazioni, letture }, presente al posto
+//     di casoDubbio quando tutte le letture danno lo stesso importo,
 // }
 // Se il risultato di default ha errori bloccanti il caso non viene
 // esplorato: prima vanno corretti i dati.
@@ -159,7 +163,7 @@ export function calcolaConCasiDubbi(input, opzioni = {}) {
   // l'immatricolazione ante 07/2020 di un'auto riassegnata come nuovo
   // contratto, che presuppone la riassegnazione ante 2020 (già rilevata).
   if (risultato.errors.length > 0 || !risultato.casiDubbi?.length) {
-    return { risultato, casoDubbio: null };
+    return { risultato, casoDubbio: null, stessoImporto: null };
   }
 
   const codici = new Set();
@@ -194,18 +198,41 @@ export function calcolaConCasiDubbi(input, opzioni = {}) {
   const nonCalcolabili = letture.filter((l) => !l.calcolabile);
   const codiciOrdinati = TIPI.map((t) => t.codice).filter((c) => codici.has(c));
 
-  return {
-    risultato,
-    casoDubbio: {
-      codici: codiciOrdinati,
-      spiegazioni: codiciOrdinati.map((c) => SPIEGAZIONI[c]),
-      letture: [...calcolabili, ...nonCalcolabili],
-      prudente: calcolabili[0] ?? null,
-      favorevole: calcolabili[calcolabili.length - 1] ?? null,
-      completo: nonCalcolabili.length === 0,
-      perCombinazione,
-    },
+  const casoDubbio = {
+    codici: codiciOrdinati,
+    spiegazioni: codiciOrdinati.map((c) => SPIEGAZIONI[c]),
+    letture: [...calcolabili, ...nonCalcolabili],
+    prudente: calcolabili[0] ?? null,
+    favorevole: calcolabili[calcolabili.length - 1] ?? null,
+    completo: nonCalcolabili.length === 0,
+    perCombinazione,
   };
+  if (casoDubbio.completo && calcolabili.every((l) => importiUguali(l.risultato, calcolabili[0].risultato))) {
+    const { spiegazioni, letture: tutte } = casoDubbio;
+    return {
+      risultato: letturaScelta(casoDubbio).risultato,
+      casoDubbio: null,
+      stessoImporto: { codici: codiciOrdinati, spiegazioni, letture: tutte },
+    };
+  }
+  return { risultato, casoDubbio, stessoImporto: null };
+}
+
+// Stesso valore del periodo e stesso valore annuo, al centesimo. Il valore
+// annuo conta perché due letture diverse possono azzerarsi entrambe con le
+// somme addebitate al dipendente.
+function importiUguali(a, b) {
+  const centesimi = (v) => Math.round(v * 100);
+  return ["fringeBenefitPeriodo", "fringeBenefitAnnuoIntero"].every((k) => centesimi(a[k]) === centesimi(b[k]));
+}
+
+// Riga che spiega perché il punto non chiarito dalla norma non incide.
+export function testoStessoImporto({ spiegazioni, letture }) {
+  const nomi = letture.map((l) => l.etichetta.charAt(0).toLowerCase() + l.etichetta.slice(1));
+  return (
+    `${spiegazioni.map((sp) => sp.titolo).join("; ")}: la norma non chiarisce quale regola vale ` +
+    `(${nomi.join(" o ")}), ma l'importo è lo stesso.`
+  );
 }
 
 // Lettura da usare nei totali. scelte può essere:

@@ -24,7 +24,7 @@ import {
   controlliIncrociati,
   applicaControlliIncrociati,
 } from "./scheda.js";
-import { SCELTE_DEFAULT, SPIEGAZIONI } from "./casi-dubbi.js";
+import { SCELTE_DEFAULT, SPIEGAZIONI, testoStessoImporto } from "./casi-dubbi.js";
 import {
   euro,
   costoKm,
@@ -93,6 +93,13 @@ function usato(e) {
 
 function casoDubbio(e) {
   return e.stato === "CALCOLATO" ? e.calcolo?.casoDubbio ?? null : null;
+}
+
+// Riga da mostrare quando la norma ammette più letture ma l'importo è lo
+// stesso, oppure null.
+function rigaStessoImporto(e) {
+  const stesso = e.stato === "CALCOLATO" ? e.calcolo?.stessoImporto : null;
+  return stesso ? testoStessoImporto(stesso) : null;
 }
 
 // Lettura del caso dubbio usata nei totali.
@@ -261,10 +268,14 @@ function rigaTabella(e) {
 }
 
 // Riga sempre visibile sotto un caso dubbio: le letture con i rispettivi
-// importi e la spiegazione del perché la norma non è chiara.
+// importi e la spiegazione del perché la norma non è chiara. Se l'importo è
+// lo stesso con tutte le letture, solo la frase che lo dice.
 function rigaDubbio(e) {
   const cd = casoDubbio(e);
-  if (!cd) return "";
+  if (!cd) {
+    const testo = rigaStessoImporto(e);
+    return testo ? `<tr class="riga-stesso-importo"><td colspan="11">${esc(testo)}</td></tr>` : "";
+  }
   const usata = letturaUsata(e);
   const righe = cd.letture.map((l) => {
     if (!l.calcolabile) {
@@ -860,6 +871,7 @@ function esportaCsv() {
       ...e.errori,
       ...e.avvisi,
       ...(cd ? cd.spiegazioni.map((sp) => `Caso dubbio: ${sp.titolo}`) : []),
+      ...[rigaStessoImporto(e)].filter(Boolean),
     ].join(" | ");
     return [
       testoCsv(stato.voci[e.indice].nomeFile),

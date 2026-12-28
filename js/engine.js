@@ -132,6 +132,11 @@ const NOMI_REGIME = {
 // ─────────────────────────────────────────────────────────────────────────
 
 const ALIMENTAZIONI_VALIDE = ["BEV", "PHEV", "ICE", "HEV_MHEV"];
+// Inizio degli avvisi che js/scheda.js riconosce per il report dei veicoli
+// da verificare.
+export const AVVISO_ACCESSORI_DIPENDENTE = "Accessori pagati dal dipendente";
+export const AVVISO_SOMME_REGIME_CO2 = "Somme addebitate su un'auto in regime CO2";
+
 const ACCESSORI_VALIDI = [
   "ASSENTI",
   "ACQUISTATI_DAL_LAVORATORE",
@@ -1015,6 +1020,19 @@ export function computeFringeBenefit(input, opzioni) {
     valore = valore * MAGGIORAZIONE_ACCESSORI;
     maggiorazione5Applicata = true;
   }
+  // La norma esclude il 5% solo per gli accessori "acquistati direttamente"
+  // dal lavoratore: se li paga con trattenute o al noleggiatore resta dovuto.
+  if (
+    maggiorazioniPreviste &&
+    input.accessoriNonAci === "ACQUISTATI_DAL_LAVORATORE" &&
+    input.annoImposta >= ANNO_DECORRENZA_MAGG_ACCESSORI
+  ) {
+    warnings.push(
+      `${AVVISO_ACCESSORI_DIPENDENTE}: maggiorazione del 5% non applicata. È corretto solo se li ha comprati ` +
+        "direttamente dal fornitore, di norma con fattura intestata a lui. Se li ha pagati con trattenute in busta o " +
+        "al noleggiatore, vanno considerati pagati dall'azienda e il 5% è dovuto."
+    );
+  }
   breakdown.push({
     passo: 5,
     descrizione: "Maggiorazione del 5%, per gli accessori pagati dall'azienda",
@@ -1069,6 +1087,18 @@ export function computeFringeBenefit(input, opzioni) {
       `Trattenute eccedenti il valore convenzionale per ${euroIt(eccedenzaNonDeducibile)}. ` +
         "Non riducono il fringe benefit e vanno valutate separatamente " +
         "(risposta AdE 14/2026)."
+    );
+  }
+
+  // Per i veicoli del regime CO2 il D.Lgs. 148/2026 richiama solo la
+  // maggiorazione per gli accessori (art. 2 c. 4, quarto periodo), non lo
+  // scomputo delle somme trattenute per accessori e allestimenti, che la
+  // risposta AdE 233/2025 escludeva.
+  if (input.sommeTrattenute > 0 && regimeResult.regime === "B") {
+    warnings.push(
+      `${AVVISO_SOMME_REGIME_CO2}: controllare se comprendono optional. Per queste auto il D.Lgs. 148/2026 non prevede ` +
+        "di sottrarre le somme pagate per accessori e allestimenti, che la risposta AdE 233/2025 escludeva: per " +
+        "prudenza quella parte va tolta dalla cifra."
     );
   }
 

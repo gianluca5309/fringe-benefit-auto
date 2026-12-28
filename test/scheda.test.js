@@ -447,6 +447,33 @@ for (const [a, b, uguali] of [
   verifica(segnalata(valuta([altro, golf({ targa: "GG222GG" })]).esiti[1]), "prima l'auto era di un'altra persona: non segnalato");
 }
 
+// ── Stesso importo con tutte le letture, optional e somme addebitate ─────
+
+{
+  const una = (nome, valori = {}) => valuta([variante(nome, { targa: "HH888HH", ...valori })]).esiti[0];
+  const ha = (e, inizio) => e.avvisi.filter((a) => a.startsWith(inizio)).length;
+  const vecchia = { immatricolazione: "10/02/2020", dataAtto: "01/03/2021", dataConsegna: "10/03/2021" };
+
+  const uguale = una("CO2 2022", { ...vecchia, co2: 175 });
+  verifica(uguale.calcolo.casoDubbio === null && uguale.calcolo.stessoImporto?.letture.length === 2, "CO2 175: ancora caso dubbio");
+  verifica(uguale.avvisi.length === 0 && problemiVeicolo(uguale) === null, `CO2 175: avvisi ${JSON.stringify(uguale.avvisi)}`);
+  verifica(risultatoUsato(uguale, "prudente").fringeBenefitPeriodo === risultatoUsato(uguale, "favorevole").fringeBenefitPeriodo, "CO2 175: importi diversi");
+  verifica(una("CO2 2022", { ...vecchia, co2: 130 }).calcolo.casoDubbio !== null, "CO2 130: non è più un caso dubbio");
+
+  const ACC = "Accessori pagati dal dipendente";
+  const dipendente = una("nuova 2026 benzina", { accessori: "Sì, pagati dal dipendente" });
+  verifica(ha(dipendente, ACC) === 1 && vociReport(dipendente).some((t) => t.startsWith(`${ACC}: confermare`)), "accessori del dipendente: avviso o voce del report assenti");
+  verifica(ha(una("nuova 2026 benzina"), ACC) === 0, "nessun accessorio: avviso a torto");
+  verifica(ha(una("ante 2020 diesel", { accessori: "Sì, pagati dal dipendente" }), ACC) === 1, "ante 2020: avviso assente anche se serve alla lettura con le maggiorazioni");
+
+  const SOMME = "Somme addebitate su un'auto in regime CO2";
+  const somme = una("CO2 2022", { sommeAddebitate: 600 });
+  verifica(ha(somme, SOMME) === 1 && vociReport(somme).some((t) => t.includes("indicare se comprendono optional")), "somme nel regime CO2: avviso o voce del report assenti");
+  verifica(ha(una("CO2 2022"), SOMME) === 0, "nessuna somma: avviso a torto");
+  verifica(ha(una("nuova 2026 benzina", { sommeAddebitate: 600 }), SOMME) === 0, "regime per alimentazione: avviso a torto");
+  verifica(ha(una("salvaguardia PHEV", { sommeAddebitate: 300 }), SOMME) === 1, "ordine 2024 e consegna 2025: avviso assente anche se serve alla lettura CO2");
+}
+
 // ── File con lo stesso nome ──────────────────────────────────────────────
 
 {

@@ -24,7 +24,13 @@
 // mai controllato finora, sui warnings.
 
 import { computeFringeBenefit } from "../js/engine.js";
-import { calcolaConCasiDubbi, letturaScelta, risultatoScelto, SCELTE_DEFAULT } from "../js/casi-dubbi.js";
+import {
+  calcolaConCasiDubbi,
+  letturaScelta,
+  risultatoScelto,
+  SCELTE_DEFAULT,
+  testoStessoImporto,
+} from "../js/casi-dubbi.js";
 import { allineaPeriodoAllaConsegna } from "../js/periodo.js";
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -248,7 +254,9 @@ test("T4", "come T3 ma trattenute 1.000, atteso 3.252,50, eccedenza 0", () => {
     r.fringeBenefitPeriodo === 3252.5 && r.eccedenzaNonDeducibile === 0 && r.valoreTrattenuteAlNetto === 2677.5;
   return {
     pass,
-    instances: [istanza(r, { warningsAttesi: ["Somme addebitate e maggiorazioni"] })],
+    instances: [
+      istanza(r, { warningsAttesi: ["Somme addebitate e maggiorazioni", "Somme addebitate su un'auto in regime CO2"] }),
+    ],
     atteso: "fringeBenefitPeriodo=3252.50, eccedenzaNonDeducibile=0, valoreTrattenuteAlNetto=2677.50",
     ottenuto: `fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, eccedenzaNonDeducibile=${r.eccedenzaNonDeducibile}, valoreTrattenuteAlNetto=${r.valoreTrattenuteAlNetto}`,
   };
@@ -271,7 +279,7 @@ test("T5", "come T2 ma accessori ACQUISTATI_DAL_LAVORATORE, atteso 4.050,00, mag
   const pass = r.fringeBenefitPeriodo === 4050.0 && r.maggiorazione5Applicata === false;
   return {
     pass,
-    instances: [istanza(r)],
+    instances: [istanza(r, { warningsAttesi: ["Accessori pagati dal dipendente"] })],
     atteso: "fringeBenefitPeriodo=4050.00, maggiorazione5Applicata=false",
     ottenuto: `fringeBenefitPeriodo=${r.fringeBenefitPeriodo}, maggiorazione5Applicata=${r.maggiorazione5Applicata}`,
   };
@@ -1370,5 +1378,86 @@ test("T56", "proroga: consegna del 2023 e rinnovo nel 2026 -> nessun avviso sull
     instances: [istanza(r)],
     atteso: "regime=B, 365 giorni, 2250.00, nessun avviso",
     ottenuto: `regime=${r.regime}, ${r.giorni} giorni, ${r.fringeBenefitPeriodo}, avvisi=${JSON.stringify(r.warnings)}`,
+  };
+});
+
+// T57 — tutte le letture danno lo stesso importo (CO2 175 g/km: 50% in
+// entrambi i regimi, più il +50%): non è un caso dubbio, basta una riga. Con
+// 130 g/km gli importi sono diversi e il caso resta dubbio.
+test("T57", "immatricolata 2019, concessa 2021: CO2 175 stesso importo 5.625,00, CO2 130 caso dubbio", () => {
+  const uguali = calcolaConCasiDubbi(immatricolataAnte2020({ co2: 175 }));
+  const diversi = calcolaConCasiDubbi(immatricolataAnte2020({ co2: 130 }));
+  const riga = uguali.stessoImporto ? testoStessoImporto(uguali.stessoImporto) : null;
+  const importi = ["prudente", "favorevole", undefined].map((x) => risultatoScelto(uguali, x).fringeBenefitPeriodo);
+  const pass =
+    uguali.casoDubbio === null &&
+    uguali.stessoImporto?.codici.join() === "IMMATRICOLATA_ANTE_07_2020" &&
+    uguali.stessoImporto.letture.length === 2 &&
+    importi.join() === "5625,5625,5625" &&
+    riga.includes("(regime CO2 o regime per alimentazione), ma l'importo è lo stesso") &&
+    diversi.stessoImporto === null &&
+    diversi.casoDubbio?.letture.length === 2;
+  return {
+    pass,
+    instances: [istanza(uguali.risultato, { warningsAttesi: ["Caso dubbio"] })],
+    atteso: "175 g/km: nessun caso dubbio, 5625.00 con ogni scelta, riga di spiegazione; 130 g/km: caso dubbio",
+    ottenuto: `175 g/km: dubbio=${uguali.casoDubbio !== null}, ${importi.join(" / ")}, «${riga}»; 130 g/km: dubbio=${diversi.casoDubbio !== null}`,
+  };
+});
+
+// T58 — se una lettura non è calcolabile (CO2 mancante) o se le somme
+// addebitate azzerano valori annui diversi, il caso resta dubbio.
+test("T58", "stesso importo solo se tutte le letture sono calcolabili e il valore annuo è uguale", () => {
+  const azzerati = calcolaConCasiDubbi(immatricolataAnte2020({ co2: 130, sommeTrattenute: 20000 }));
+  const senzaCo2 = calcolaConCasiDubbi(
+    riassegnazioneAnte2020({ dataStipulaContratto: "2023-02-01", dataConsegnaAlDipendente: "2023-02-01" })
+  );
+  const pass =
+    azzerati.casoDubbio !== null && azzerati.stessoImporto === null && azzerati.risultato.fringeBenefitPeriodo === 0 &&
+    senzaCo2.casoDubbio?.completo === false && senzaCo2.stessoImporto === null;
+  return {
+    pass,
+    instances: [],
+    atteso: "caso dubbio in entrambi",
+    ottenuto: `azzerati: dubbio=${azzerati.casoDubbio !== null}, ${azzerati.risultato.fringeBenefitPeriodo}; senza CO2: dubbio=${senzaCo2.casoDubbio !== null}`,
+  };
+});
+
+// T59 — accessori pagati dal dipendente: avviso senza cambiare l'importo,
+// tranne con la lettura del 30% ante luglio 2020 senza maggiorazioni, dove il
+// 5% non c'è in nessun caso.
+test("T59", "accessori pagati dal dipendente: avviso, importo invariato", () => {
+  const auto = { alimentazione: "PHEV", accessoriNonAci: "ACQUISTATI_DAL_LAVORATORE" };
+  const r = computeFringeBenefit(baseInput(auto));
+  const senza = computeFringeBenefit(baseInput({ ...auto, accessoriNonAci: "ASSENTI" }));
+  const ante = { ...auto, dataPrimaImmatricolazione: "2019-05-10", dataStipulaContratto: "2019-06-01", dataConsegnaAlDipendente: "2019-06-15" };
+  const no = computeFringeBenefit(baseInput(ante));
+  const si = computeFringeBenefit(baseInput(ante), { letturaMaggiorazioniAnte2020: "SI" });
+  const pass = r.fringeBenefitPeriodo === senza.fringeBenefitPeriodo && r.maggiorazione5Applicata === false;
+  return {
+    pass,
+    instances: [
+      istanza(r, { warningsAttesi: ["Accessori pagati dal dipendente"] }),
+      istanza(senza),
+      istanza(no, { warningsAttesi: ["Caso dubbio"] }),
+      istanza(si, { warningsAttesi: ["Caso dubbio", "Accessori pagati dal dipendente"] }),
+    ],
+    atteso: "avviso, stesso importo dell'auto senza accessori",
+    ottenuto: `${r.fringeBenefitPeriodo} / ${senza.fringeBenefitPeriodo}`,
+  };
+});
+
+// T60 — somme addebitate: l'avviso sugli optional vale solo nel regime CO2.
+test("T60", "somme addebitate: avviso sugli optional nel regime CO2, non in quello per alimentazione", () => {
+  const co2 = { co2: 130, dataPrimaImmatricolazione: "2023-01-05", dataStipulaContratto: "2023-01-10", dataConsegnaAlDipendente: "2023-01-20" };
+  const b = computeFringeBenefit(baseInput({ ...co2, sommeTrattenute: 600 }));
+  const zero = computeFringeBenefit(baseInput(co2));
+  const c = computeFringeBenefit(baseInput({ sommeTrattenute: 600 }));
+  const pass = b.fringeBenefitPeriodo === 1650 && zero.fringeBenefitPeriodo === 2250 && c.regime === "C";
+  return {
+    pass,
+    instances: [istanza(b, { warningsAttesi: ["Somme addebitate su un'auto in regime CO2"] }), istanza(zero), istanza(c)],
+    atteso: "regime CO2: 2250.00 − 600.00 = 1650.00 con avviso",
+    ottenuto: `${b.fringeBenefitPeriodo}, senza somme ${zero.fringeBenefitPeriodo}; regime ${c.regime}: ${c.fringeBenefitPeriodo}`,
   };
 });

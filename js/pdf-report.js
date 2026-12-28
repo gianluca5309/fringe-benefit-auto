@@ -38,6 +38,7 @@ import {
   notaSoglia,
 } from "./formato.js";
 import { sommaConguagli } from "./conguaglio.js";
+import { testoStessoImporto } from "./casi-dubbi.js";
 import { SOGLIE_ESENZIONE } from "./config.js";
 
 const COLORI = {
@@ -420,6 +421,10 @@ function paginaVeicolo(foglio, e, ctx) {
   foglio.paragrafo(messaggioLeggibile(r.motivazioneRegime), { corpo: 8.5 });
   foglio.spazio(2);
   foglio.paragrafo(r.motivazioneCoefficiente, { corpo: 8.5 });
+  if (e.calcolo?.stessoImporto) {
+    foglio.spazio(2);
+    foglio.paragrafo(testoStessoImporto(e.calcolo.stessoImporto), { corpo: 8.5 });
+  }
 
   foglio.titoletto("Soglie di esenzione");
   if (persona) {

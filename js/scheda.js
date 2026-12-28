@@ -12,6 +12,7 @@
 
 import { serialeAData } from "./xlsx-reader.js";
 import { calcolaConCasiDubbi, risultatoScelto } from "./casi-dubbi.js";
+import { AVVISO_ACCESSORI_DIPENDENTE, AVVISO_SOMME_REGIME_CO2 } from "./engine.js";
 import { SOGLIE_ESENZIONE } from "./config.js";
 
 export const VOCE_NON_PRESENTE = "» Modello non presente nell'elenco";
@@ -933,7 +934,7 @@ export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   if (r.regime === "B" && prep.dati.co2Assunta) {
     avvisi.push("Auto elettrica nel regime CO2: emissioni considerate pari a 0 g/km.");
   }
-  const letture = calcolo.casoDubbio?.letture ?? [];
+  const letture = (calcolo.casoDubbio ?? calcolo.stessoImporto)?.letture ?? [];
   if (r.regime === "B" || letture.some((l) => l.risultato.regime === "B")) {
     const dubbiaCo2 = co2DaVerificare(prep.dati.alimentazione, prep.dati.co2, prep.dati.categoria === CATEGORIA_MOTO);
     if (dubbiaCo2) avvisi.push(dubbiaCo2);
@@ -941,11 +942,19 @@ export function valutaVeicolo(veicolo, indice, scheda, opzioni) {
   if (letture.some((l) => !l.calcolabile)) {
     avvisi.push("Emissioni CO2 mancanti: servono per calcolare tutte le letture del caso dubbio (libretto, campo V.7).");
   }
-  // Nei casi dubbi la spiegazione e le letture si mostrano a parte: qui si
-  // tolgono gli avvisi del motore che le ripeterebbero.
+  // Nei casi dubbi la spiegazione e le letture si mostrano a parte, e se
+  // l'importo non cambia basta una riga: qui si tolgono gli avvisi del motore
+  // che le ripeterebbero.
   for (const w of r.warnings) {
-    if (calcolo.casoDubbio && w.startsWith("Caso dubbio")) continue;
+    if (letture.length > 0 && w.startsWith("Caso dubbio")) continue;
     avvisi.push(messaggioLeggibile(w));
+  }
+  // Questi due controlli dipendono dal regime: valgono anche se servono solo
+  // a una delle letture, che lo studio può scegliere per i totali.
+  for (const inizio of [AVVISO_ACCESSORI_DIPENDENTE, AVVISO_SOMME_REGIME_CO2]) {
+    if (avvisi.some((a) => a.startsWith(inizio))) continue;
+    const altra = letture.flatMap((l) => l.risultato.warnings).find((w) => w.startsWith(inizio));
+    if (altra) avvisi.push(messaggioLeggibile(altra));
   }
   return { ...esito, stato: "CALCOLATO", risultato: r, calcolo };
 }
@@ -991,6 +1000,14 @@ const DA_CONFERMARE = [
   [
     "Somme addebitate al dipendente da verificare",
     "Somme addebitate al dipendente: confermare che non comprendano il carburante",
+  ],
+  [
+    AVVISO_ACCESSORI_DIPENDENTE,
+    "Accessori pagati dal dipendente: confermare che la fattura del fornitore sia intestata a lui. Se li ha pagati con trattenute in busta o al noleggiatore, scegliere «Sì, pagati dall'azienda»",
+  ],
+  [
+    AVVISO_SOMME_REGIME_CO2,
+    "Somme addebitate al dipendente: indicare se comprendono optional o accessori e per quale importo",
   ],
   [
     "Emissioni CO2 mancanti",
