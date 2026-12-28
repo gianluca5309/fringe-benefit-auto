@@ -264,6 +264,23 @@ textarea {
   justify-content: flex-end;
 }
 
+/* Pulsanti di scarico della pagina di importazione. */
+.scarichi {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.nota-scarichi {
+  margin: 0.6rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.campo-azienda {
+  max-width: 420px;
+}
+
 button {
   font-family: inherit;
   font-size: 0.88rem;

@@ -97,10 +97,21 @@
         </table>
       </div>
     </div>
+    <h3>Scarica e stampa</h3>
+    <div class="campo campo-azienda">
+      <label for="nome-azienda">Azienda (facoltativa)</label>
+      <input type="text" id="nome-azienda" maxlength="80" autocomplete="off" />
+      <div class="aiuto">Compare nell'intestazione e nel nome dei PDF.</div>
+    </div>
+    <div class="scarichi">
+      <button type="button" class="primario" id="btn-pdf-riepilogo">Riepilogo compatto (PDF)</button>
+      <button type="button" class="primario" id="btn-pdf-calcoli">Calcoli di tutti i veicoli (PDF)</button>
+      <button type="button" id="btn-esporta">Risultati (Excel)</button>
+      <button type="button" id="btn-report-problemi">Veicoli da completare o verificare (Excel)</button>
+    </div>
+    <p class="nota-scarichi" id="nota-pdf-veicolo">Per il PDF di un solo veicolo usa il collegamento «PDF» nella sua riga.</p>
     <div class="azioni">
       <button type="button" id="btn-altro-file">Aggiungi altri file di questa azienda</button>
-      <button type="button" id="btn-report-problemi">Scarica i veicoli da completare o verificare (Excel)</button>
-      <button type="button" class="primario" id="btn-esporta">Scarica i risultati (Excel)</button>
     </div>
   </section>
 

@@ -25,7 +25,19 @@ import {
   applicaControlliIncrociati,
 } from "./scheda.js";
 import { SCELTE_DEFAULT, SPIEGAZIONI } from "./casi-dubbi.js";
+import {
+  euro,
+  costoKm,
+  dataIt,
+  migliaia,
+  NOMI_ALIMENTAZIONE,
+  etichettaRegime,
+  maggiorazioni,
+  descrizioneModello,
+  ruoloLettura,
+} from "./formato.js";
 import { creaXlsx, STILI } from "./xlsx-writer.js";
+import { creaPdfCalcoli, creaPdfRiepilogo, contaEsiti } from "./pdf-report.js";
 import { ANNO_TABELLE_ACI } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
@@ -58,28 +70,6 @@ const scelte = { ...SCELTE_DEFAULT };
 
 // ── Formattazione ───────────────────────────────────────────────────────
 
-const fmtEuro = new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" });
-const fmtNum4 = new Intl.NumberFormat("it-IT", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-
-function euro(x) {
-  return x === null || x === undefined ? "—" : fmtEuro.format(x);
-}
-
-function dataIt(iso) {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y}`;
-}
-
-// Importo intero con il punto delle migliaia anche a 4 cifre (1.000, 2.000).
-function migliaia(n) {
-  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
-function percento(c) {
-  return `${String(Math.round(c * 10000) / 100).replace(".", ",")}%`;
-}
-
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -87,24 +77,6 @@ function esc(s) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-const NOMI_ALIMENTAZIONE = {
-  BEV: "Elettrica",
-  PHEV: "Ibrida plug-in",
-  ICE: "Termica",
-  HEV_MHEV: "Ibrida non ricaricabile",
-};
-
-function etichettaRegime(r) {
-  if (r.regime === "A") return `Ante luglio 2020 · ${percento(r.coefficiente)}`;
-  if (r.regime === "B") return `Regime CO2 · ${percento(r.coefficiente)}`;
-  return `Per alimentazione · ${percento(r.coefficiente)}`;
-}
-
-function maggiorazioni(r) {
-  const m = [r.maggiorazione50Applicata ? "+50%" : "", r.maggiorazione5Applicata ? "+5%" : ""].filter(Boolean);
-  return m.length ? m.join(" e ") : "nessuna";
 }
 
 // ── Casi dubbi e totali per persona ─────────────────────────────────────
@@ -121,14 +93,6 @@ function casoDubbio(e) {
 function letturaUsata(e) {
   const r = usato(e);
   return casoDubbio(e)?.letture.find((l) => l.risultato === r) ?? null;
-}
-
-// "più alto" | "più basso" | "intermedio", oppure "" se la lettura
-// calcolabile è una sola.
-function ruoloLettura(cd, lettura) {
-  if (!lettura?.calcolabile || cd.prudente === cd.favorevole) return "";
-  if (lettura === cd.prudente) return "più alto";
-  return lettura === cd.favorevole ? "più basso" : "intermedio";
 }
 
 // Totale della persona, solo se ha più di un veicolo con benefit nel 2026.
@@ -263,16 +227,6 @@ function cellaValore(e, campo, forte = false) {
     .join("");
 }
 
-// Descrizione del veicolo: voce ACI scelta, oppure la descrizione libera
-// del cliente quando il modello non è nelle tabelle ACI.
-function descrizioneModello(d) {
-  if (d.modello === null) return null;
-  const fuori = d.modello === VOCE_NON_PRESENTE;
-  const modello = fuori ? d.modelloLibero ?? "modello fuori elenco ACI" : d.modello;
-  const marca = d.marca && !/^ALTRA MARCA/i.test(d.marca) ? `${d.marca} ` : "";
-  return `${marca}${modello}`;
-}
-
 function rigaTabella(e) {
   const d = e.prep.dati;
   const r = e.risultato;
@@ -291,7 +245,9 @@ function rigaTabella(e) {
       <td class="num">${cellaValore(e, "fringeBenefitPeriodo", true)}</td>
       <td class="num">${cellaValore(e, "fringeBenefitMensilePeriodo")}</td>
       <td class="soglie">${cellaSoglia(e)}</td>
-      <td><button type="button" class="link btn-dettaglio" data-indice="${e.indice}" aria-expanded="false">Dettaglio${nAvvisi ? ` (${nAvvisi} avvis${nAvvisi === 1 ? "o" : "i"})` : ""}</button></td>
+      <td><button type="button" class="link btn-dettaglio" data-indice="${e.indice}" aria-expanded="false">Dettaglio${nAvvisi ? ` (${nAvvisi} avvis${nAvvisi === 1 ? "o" : "i"})` : ""}</button>${
+        r ? `<br><button type="button" class="link btn-pdf-veicolo" data-indice="${e.indice}" aria-label="PDF del calcolo di ${esc(d.targa ?? e.veicolo.titolo)}">PDF</button>` : ""
+      }</td>
     </tr>${rigaDubbio(e)}
     <tr class="riga-dettaglio" id="dettaglio-${e.indice}" hidden>
       <td colspan="11">${dettaglio(e)}</td>
@@ -334,7 +290,7 @@ function rigaDubbio(e) {
           <thead><tr><th>Lettura</th><th>Regime</th><th>Maggiorazioni</th><th>Annuo</th><th>Periodo 2026</th><th>Mensile</th></tr></thead>
           <tbody>${righe.join("")}</tbody>
         </table>
-        <p class="motivazione">Nei totali, nelle soglie e nel file scaricato è usata la lettura evidenziata. Si cambia con l'impostazione sopra la tabella.</p>
+        <p class="motivazione">Nei totali, nelle soglie e nei file scaricati è usata la lettura evidenziata. Si cambia con l'impostazione sopra la tabella.</p>
         ${spiegazioni}
       </div></td>
     </tr>`;
@@ -402,7 +358,7 @@ function dettaglio(e) {
     const g = totalePersona(e);
     const sg = g ? g.soglie : soglieVeicolo(e);
     parti.push(`${lettura ? `<p class="motivazione"><strong>Calcolo della lettura usata nei totali:</strong> ${esc(lettura.etichetta)}.</p>` : ""}<div class="griglia-dettaglio">
-      ${voce("Valore base", e.prep.fuoriElenco ? `Costo al km manuale: ${fmtNum4.format(d.costoKm)} €/km` : `Tabelle ACI: ${fmtNum4.format(d.costoKm)} €/km`)}
+      ${voce("Valore base", `${e.prep.fuoriElenco ? "Costo al km manuale" : "Tabelle ACI"}: ${costoKm(d.costoKm)}`)}
       ${voce("Alimentazione", esc(NOMI_ALIMENTAZIONE[d.alimentazione] ?? d.alimentazione))}
       ${voce("Prima immatricolazione", dataIt(d.immatricolazione))}
       ${voce("Tipo di assegnazione", esc(d.tipoAssegnazione))}
@@ -432,22 +388,19 @@ function dettaglio(e) {
 
 function renderRiepilogo() {
   const esiti = stato.esiti;
-  const calcolati = esiti.filter((e) => e.stato === "CALCOLATO");
-  const dubbi = calcolati.filter((e) => casoDubbio(e));
-  // Gli stessi veicoli del report Excel: alcuni sono già calcolati, con un
-  // dato da confermare.
-  const daVedere = esiti.filter((e) => problemiVeicolo(e));
-  const giaCalcolati = daVedere.filter((e) => e.stato === "CALCOLATO").length;
-  const totale = calcolati.reduce((s, e) => s + usato(e).fringeBenefitPeriodo, 0);
+  const dubbi = esiti.filter((e) => casoDubbio(e));
+  // "Da completare o verificare" sono gli stessi veicoli del report Excel:
+  // alcuni sono già calcolati, con un dato da confermare.
+  const n = contaEsiti(esiti, { scelte });
   $("riepilogo").innerHTML = [
-    voce(stato.piuFile ? "Veicoli nelle schede" : "Veicoli nella scheda", String(esiti.length)),
-    voce("Calcolati", String(calcolati.length)),
+    voce(stato.piuFile ? "Veicoli nelle schede" : "Veicoli nella scheda", String(n.veicoli)),
+    voce("Calcolati", String(n.calcolati)),
     voce(
       "Da completare o verificare",
-      `${daVedere.length}${giaCalcolati ? ` <span class="aiuto">(${giaCalcolati} già calcolat${giaCalcolati === 1 ? "o" : "i"})</span>` : ""}`
+      `${n.daVedere}${n.giaCalcolati ? ` <span class="aiuto">(${n.giaCalcolati} già calcolat${n.giaCalcolati === 1 ? "o" : "i"})</span>` : ""}`
     ),
-    ...(dubbi.length ? [voce("Casi dubbi", String(dubbi.length))] : []),
-    voce(`Totale fringe benefit ${stato.scheda.annoImposta} (veicoli calcolati)`, euro(Math.round(totale * 100) / 100)),
+    ...(n.dubbi ? [voce("Casi dubbi", String(n.dubbi))] : []),
+    voce(`Totale fringe benefit ${stato.scheda.annoImposta} (veicoli calcolati)`, euro(n.totale)),
   ].join("");
   renderSceltaCasiDubbi(dubbi);
 }
@@ -460,7 +413,7 @@ function renderSceltaCasiDubbi(dubbi) {
   $("testo-casi-dubbi").textContent =
     `${dubbi.length === 1 ? "Un veicolo ricade" : `${dubbi.length} veicoli ricadono`} in un caso che la norma non chiarisce: ` +
     "sotto ciascuno trovi tutti gli importi e il perché del dubbio. L'importo scelto qui entra nei totali, " +
-    "nelle soglie e nel file scaricato.";
+    "nelle soglie e nei file scaricati.";
   $("gruppi-casi-dubbi").innerHTML = Object.entries(SPIEGAZIONI)
     .map(([codice, sp]) => {
       const n = dubbi.filter((e) => casoDubbio(e).codici.includes(codice)).length;
@@ -603,12 +556,17 @@ function render() {
     ? stato.esiti.map(rigaTabella).join("")
     : '<tr><td colspan="11" class="aiuto">Nessun veicolo compilato.</td></tr>';
   renderTotaliPersona();
-  const nProblemi = stato.esiti.filter((e) => problemiVeicolo(e)).length;
+  const { daVedere, calcolati } = contaEsiti(stato.esiti, { scelte });
   const btnReport = $("btn-report-problemi");
-  btnReport.textContent = nProblemi
-    ? `Scarica i veicoli da completare o verificare (${nProblemi}) in Excel`
+  btnReport.textContent = daVedere
+    ? `Veicoli da completare o verificare: ${daVedere} (Excel)`
     : "Nessun veicolo da completare o verificare";
-  btnReport.disabled = nProblemi === 0 && !elencoFile.some((f) => f.errore || f.scheda?.errori.length);
+  btnReport.disabled = daVedere === 0 && !elencoFile.some((f) => f.errore || f.scheda?.errori.length);
+  const btnCalcoli = $("btn-pdf-calcoli");
+  btnCalcoli.textContent = calcolati === 1 ? "Calcolo del veicolo (PDF)" : `Calcoli di tutti i veicoli: ${calcolati} (PDF)`;
+  btnCalcoli.disabled = calcolati === 0;
+  $("nota-pdf-veicolo").hidden = calcolati < 2;
+  $("btn-pdf-riepilogo").disabled = stato.esiti.length === 0;
   $("sezione-risultati").hidden = false;
 }
 
@@ -777,6 +735,17 @@ function etichettaEsitoTesto(e) {
   }
 }
 
+// Avvia il download di un file creato nel browser.
+function scarica(dati, tipo, nome) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([dati], { type: tipo }));
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 function esportaCsv() {
   const intest = [
     "File", "Foglio", "Colonna", "Targa", "Assegnatario", "Rapporto", "Marca", "Modello",
@@ -834,16 +803,13 @@ function esportaCsv() {
     ].join(";");
   });
   const csv = "\ufeff" + [intest.join(";"), ...righe].join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = stato.piuFile
-    ? `Fringe_benefit_${stato.scheda.annoImposta}_${stato.voci.length}_veicoli_da_${stato.nomeFile.replace(" ", "_")}.csv`
-    : `Fringe_benefit_${stato.scheda.annoImposta}_${stato.nomeFile.replace(/\.xlsx$/i, "")}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  scarica(
+    csv,
+    "text/csv;charset=utf-8",
+    stato.piuFile
+      ? `Fringe_benefit_${stato.scheda.annoImposta}_${stato.voci.length}_veicoli_da_${stato.nomeFile.replace(" ", "_")}.csv`
+      : `Fringe_benefit_${stato.scheda.annoImposta}_${stato.nomeFile.replace(/\.xlsx$/i, "")}.csv`
+  );
 }
 
 // ── Report Excel dei veicoli da completare ──────────────────────────────
@@ -904,14 +870,69 @@ function esportaReportProblemi() {
     filtro: { riga: 4 },
   });
   const base = stato?.piuFile ? `${elencoFile.length}_file` : (elencoFile[0]?.nome ?? "scheda").replace(/\.xlsx$/i, "");
-  const blob = new Blob([dati], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `Veicoli_da_completare_${ANNO_TABELLE_ACI}_${base}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  scarica(
+    dati,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    `Veicoli_da_completare_${ANNO_TABELLE_ACI}_${base}.xlsx`
+  );
+}
+
+// ── PDF ─────────────────────────────────────────────────────────────────
+
+function contestoPdf() {
+  return {
+    annoImposta: stato.scheda.annoImposta,
+    azienda: $("nome-azienda").value.trim(),
+    data: dataOggi(),
+    elencoFile: elencoFile.filter((f) => f.scheda).map((f) => f.nome),
+    nomeFile: (e) => stato.voci[e.indice].nomeFile,
+    scelte,
+    separati: nomiSeparati,
+    totali: stato.totali,
+  };
+}
+
+// Testo adatto al nome di un file: niente accenti né caratteri speciali.
+function perNomeFile(testo) {
+  return String(testo)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9 _.-]+/g, " ")
+    .trim()
+    .replace(/\s+/g, "_")
+    .slice(0, 60)
+    .replace(/[._-]+$/, "");
+}
+
+function scaricaPdf(dati, ...parti) {
+  scarica(dati, "application/pdf", `${parti.map(perNomeFile).filter(Boolean).join("_")}.pdf`);
+}
+
+// Riepilogo e calcoli prendono il nome dell'azienda, o del file se manca.
+function identificativo(ctx) {
+  if (ctx.azienda) return ctx.azienda;
+  return stato.piuFile ? stato.nomeFile : stato.nomeFile.replace(/\.xlsx$/i, "");
+}
+
+function pdfRiepilogo() {
+  const ctx = contestoPdf();
+  scaricaPdf(creaPdfRiepilogo(stato.esiti, ctx), `Riepilogo fringe benefit ${ctx.annoImposta}`, identificativo(ctx));
+}
+
+function pdfCalcoli() {
+  const calcolati = stato.esiti.filter((e) => e.stato === "CALCOLATO");
+  if (calcolati.length === 1) {
+    pdfVeicolo(calcolati[0]);
+    return;
+  }
+  const ctx = contestoPdf();
+  scaricaPdf(creaPdfCalcoli(calcolati, ctx), `Calcoli fringe benefit ${ctx.annoImposta}`, identificativo(ctx));
+}
+
+function pdfVeicolo(e) {
+  const ctx = contestoPdf();
+  const { targa, nome } = e.prep.dati;
+  scaricaPdf(creaPdfCalcoli([e], ctx), `Fringe benefit ${ctx.annoImposta}`, targa ?? "", nome ?? "");
 }
 
 // ── Eventi ──────────────────────────────────────────────────────────────
@@ -941,6 +962,7 @@ function init() {
     elencoFile = [];
     costiManuali.clear();
     nomiSeparati.clear();
+    $("nome-azienda").value = "";
     $("esito-caricamento").innerHTML = "";
     ricostruisci();
   });
@@ -953,6 +975,8 @@ function init() {
   });
   $("btn-esporta").addEventListener("click", () => stato && esportaCsv());
   $("btn-report-problemi").addEventListener("click", () => stato && esportaReportProblemi());
+  $("btn-pdf-riepilogo").addEventListener("click", () => stato && pdfRiepilogo());
+  $("btn-pdf-calcoli").addEventListener("click", () => stato && pdfCalcoli());
   $("gruppi-casi-dubbi").addEventListener("change", (ev) => {
     const { codice } = ev.target.dataset;
     if (!codice || !stato) return;
@@ -976,6 +1000,11 @@ function init() {
       const riga = $(`dettaglio-${btnDett.dataset.indice}`);
       riga.hidden = !riga.hidden;
       btnDett.setAttribute("aria-expanded", String(!riga.hidden));
+      return;
+    }
+    const btnPdf = ev.target.closest(".btn-pdf-veicolo");
+    if (btnPdf) {
+      pdfVeicolo(stato.esiti[Number(btnPdf.dataset.indice)]);
       return;
     }
     const btnCosto = ev.target.closest(".btn-costo-km");

@@ -802,7 +802,7 @@ test("T30", "VALORE_CONVENZIONALE_MANUALE 9.000 -> 4.500,00 e nessuna moltiplica
   );
   const passo2 = r.breakdown.find((b) => b.passo === 2);
   const senzaMoltiplicazione = !r.breakdown.some((b) =>
-    `${b.descrizione} ${b.operazione}`.includes("15000")
+    /15\.?000/.test(`${b.descrizione} ${b.operazione}`)
   );
   const pass =
     r.fringeBenefitPeriodo === 4500.0 &&

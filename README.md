@@ -27,9 +27,13 @@ n. 185 dell'11/08/2026, in vigore dal 12/08/2026).
 - `package.json` — `"type": "module"`; `xlsx` come dev dependency solo per `tools/import-aci.js` (vedi sotto)
 - `importa.html` + `js/importa-ui.js` — pagina "Importa la scheda compilata dal cliente" (calcolo di tutti i veicoli di una scheda)
 - `js/xlsx-writer.js` — scrittura di un file .xlsx a un foglio (report dei veicoli da completare)
+- `js/pdf-report.js` — PDF dei risultati: riepilogo compatto e calcolo dei singoli veicoli
+- `js/pdf-writer.js` — scrittura di un file PDF (testi, linee, tabelle) senza librerie
+- `js/formato.js` — importi, date ed etichette in italiano, condivisi tra pagina e PDF
 - `js/xlsx-reader.js` — lettore minimo di file .xlsx, senza dipendenze (API standard: DecompressionStream, TextDecoder)
 - `js/scheda.js` — interpretazione della scheda raccolta dati e preparazione degli input del motore (funzioni pure)
 - `test/scheda.test.js` + `test/fixtures/scheda-prova.xlsx` — test dell'importazione: `node test/scheda.test.js`
+- `test/pdf.test.js` — test dei PDF: `node test/pdf.test.js`
 
 ## Importazione della scheda raccolta dati (Fase 3)
 
@@ -106,7 +110,17 @@ compilata dal cliente (un veicolo per colonna, anche su più fogli
   doppione se la persona è la stessa, e indica i giorni; senza giorni in
   comune (o con il solo giorno del passaggio) è un normale cambio di
   assegnatario.
-- **Report dei veicoli da completare:** il pulsante "Scarica i veicoli da
+- **PDF:** "Riepilogo compatto" è una tabella con un veicolo per riga, in
+  ordine alfabetico per persona, con il totale di chi ha più veicoli.
+  "Calcoli di tutti i veicoli" ha una pagina per veicolo (due in alcuni
+  casi dubbi) con dati, passaggi, soglie, letture dei casi dubbi e avvisi;
+  il collegamento "PDF" in ogni riga scarica solo quel veicolo. Importi e
+  letture sono quelli della pagina, comprese le scelte sui casi dubbi. Il
+  nome dell'azienda, facoltativo perché la scheda non lo contiene, va
+  nell'intestazione e nel nome del file. I PDF nascono nel browser e usano
+  i caratteri standard: le lettere fuori dall'alfabeto occidentale perdono
+  i segni (ț diventa t).
+- **Report dei veicoli da completare:** il pulsante "Veicoli da
   completare o verificare" produce un vero file .xlsx (scritto da `js/xlsx-writer.js`,
   senza librerie) con i soli veicoli da sistemare: situazione, cosa manca
   o va corretto, chi deve intervenire (cliente o studio). Comprende i file
@@ -134,7 +148,8 @@ aziendale, date incoerenti, dati mancanti, date incollate come testo,
 assegnatario ripetuto, i casi dubbi, una preassegnazione) con importi
 calcolati a mano e i totali per persona; poi i controlli sui dati
 sbagliati, sui nomi, sulle targhe ripetute, sulle proroghe e sui file
-omonimi.
+omonimi. `test/pdf.test.js` rilegge i PDF degli stessi veicoli e controlla
+struttura del file, testi dentro i margini e importi uguali al calcolo.
 
 ## Casi dubbi (nessuna prassi AdE sul D.Lgs. 148/2026)
 

@@ -103,6 +103,29 @@ function formatPercent(x) {
   return `${String(percentuale).replace(".", ",")}%`;
 }
 
+// Chilometri e costi al km nei passaggi del calcolo, in formato italiano.
+function migliaia(testo) {
+  return testo.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function formatCostoKm(x) {
+  const decimali = (String(x).split(".")[1] ?? "").length;
+  return `${x.toFixed(Math.min(Math.max(decimali, 4), 8)).replace(".", ",")} €/km`;
+}
+
+const NOMI_ALIMENTAZIONE = {
+  BEV: "elettrica",
+  PHEV: "ibrida plug-in",
+  HEV_MHEV: "ibrida non ricaricabile",
+  ICE: "termica (benzina, diesel, gas)",
+};
+
+const NOMI_REGIME = {
+  A: "contratto entro il 30/06/2020",
+  B: "regime CO2",
+  C: "regime per alimentazione",
+};
+
 // ─────────────────────────────────────────────────────────────────────────
 // Validazione — "se manca un dato necessario, blocca con messaggio
 // esplicito. Mai default silenziosi."
@@ -717,11 +740,10 @@ export function resolveRegime(input, opzioni) {
   return {
     regime: "C",
     motivazioneRegime:
-      `Nessuna delle finestre transitorie del regime "CO2" ricorre ` +
-      `(stipula ${dStipula}, ordine ${dOrdine ?? "assente"}, consegna ` +
-      `${dConsegna})${origineDate}: si applica il regime "alimentazione" ` +
-      `(art. 51 c.4 lett. a) TUIR come modificato da L. 207/2024 e ` +
-      `confermato da D.Lgs. 148/2026).`,
+      `Contratto del ${dStipula} e consegna del ${dConsegna}` +
+      `${dOrdine ? `, ordine del ${dOrdine}` : ""}${origineDate}: il veicolo è fuori dai periodi ` +
+      `transitori del regime "CO2" e si applica il regime "alimentazione" (art. 51 c.4 lett. a) TUIR, ` +
+      `come modificato dalla L. 207/2024 e dal D.Lgs. 148/2026).`,
     dOrdine,
     dStipula,
     dConsegna,
@@ -911,7 +933,7 @@ export function computeFringeBenefit(input, opzioni) {
   } else {
     // REGIME_C
     coefficiente = COEFFICIENTI_ALIMENTAZIONE[input.alimentazione];
-    motivazioneCoefficiente = `Alimentazione ${input.alimentazione}: coefficiente ${formatPercent(coefficiente)}.`;
+    motivazioneCoefficiente = `Alimentazione ${NOMI_ALIMENTAZIONE[input.alimentazione]}: coefficiente ${formatPercent(coefficiente)}.`;
   }
 
   const breakdown = [];
@@ -924,9 +946,8 @@ export function computeFringeBenefit(input, opzioni) {
     base = input.valoreConvenzionaleAnnuo;
     breakdown.push({
       passo: 2,
-      descrizione:
-        "Valore convenzionale annuo inserito manualmente — passo saltato: la percorrenza convenzionale NON viene applicata",
-      operazione: `valore convenzionale annuo indicato dall'utente: ${input.valoreConvenzionaleAnnuo} € (nessuna moltiplicazione per la percorrenza convenzionale)`,
+      descrizione: "Valore convenzionale annuo inserito a mano",
+      operazione: `${euroIt(base)}, senza applicare la percorrenza convenzionale`,
       fonte: fonteValoreBase,
       valoreDopo: round2(base),
     });
@@ -934,8 +955,8 @@ export function computeFringeBenefit(input, opzioni) {
     base = input.costoKm * PERCORRENZA_CONVENZIONALE;
     breakdown.push({
       passo: 2,
-      descrizione: "Base convenzionale (percorrenza convenzionale)",
-      operazione: `${input.costoKm} €/km × ${PERCORRENZA_CONVENZIONALE} km`,
+      descrizione: "Valore convenzionale annuo",
+      operazione: `${formatCostoKm(input.costoKm)} × ${migliaia(String(PERCORRENZA_CONVENZIONALE))} km`,
       fonte: fonteValoreBase,
       valoreDopo: round2(base),
     });
@@ -945,8 +966,8 @@ export function computeFringeBenefit(input, opzioni) {
   let valore = base * coefficiente;
   breakdown.push({
     passo: 3,
-    descrizione: `Coefficiente di regime (${regimeResult.regime})`,
-    operazione: `${round2(base)} × ${formatPercent(coefficiente)}`,
+    descrizione: `Percentuale (${NOMI_REGIME[regimeResult.regime]})`,
+    operazione: `${euroIt(base)} × ${formatPercent(coefficiente)}`,
     valoreDopo: round2(valore),
   });
 
@@ -969,18 +990,19 @@ export function computeFringeBenefit(input, opzioni) {
       ? decorrenzaSoglia
       : decorrenzaNorma;
   let maggiorazione50Applicata = false;
+  let precedente = valore;
   if (maggiorazioniPreviste && superaAnniSoglia(input)) {
     valore = valore * MAGGIORAZIONE_ANZIANITA;
     maggiorazione50Applicata = true;
   }
   breakdown.push({
     passo: 4,
-    descrizione: "Maggiorazione 50% per anzianità (>5° anno da prima immatricolazione)",
+    descrizione: "Maggiorazione del 50%, auto oltre il quinto anno",
     operazione: maggiorazione50Applicata
-      ? `valore × ${MAGGIORAZIONE_ANZIANITA} (anno imposta ${input.annoImposta} > soglia ${annoSoglia})`
+      ? `${euroIt(precedente)} × ${formatPercent(MAGGIORAZIONE_ANZIANITA)} (dovuta dopo il 31/12/${annoSoglia})`
       : !maggiorazioniPreviste
-        ? `nessuna maggiorazione (lettura applicata al regime ${regimeResult.regime})`
-        : `nessuna maggiorazione (anno imposta ${input.annoImposta} <= soglia ${annoSoglia})`,
+        ? `non applicata (${NOMI_REGIME[regimeResult.regime]})`
+        : `non dovuta fino al 31/12/${annoSoglia}`,
     valoreDopo: round2(valore),
   });
 
@@ -988,18 +1010,21 @@ export function computeFringeBenefit(input, opzioni) {
   // acquistati dall'azienda. Si applica DOPO il +50%, mai prima: incrementa
   // "il valore determinato a norma dei periodi primo, secondo e terzo".
   let maggiorazione5Applicata = false;
+  precedente = valore;
   if (maggiorazioniPreviste && accessoriDellAzienda(input)) {
     valore = valore * MAGGIORAZIONE_ACCESSORI;
     maggiorazione5Applicata = true;
   }
   breakdown.push({
     passo: 5,
-    descrizione: "Maggiorazione 5% per accessori/allestimenti extra-ACI acquistati dall'azienda",
+    descrizione: "Maggiorazione del 5%, per gli accessori pagati dall'azienda",
     operazione: maggiorazione5Applicata
-      ? `valore × ${MAGGIORAZIONE_ACCESSORI}`
-      : !maggiorazioniPreviste
-        ? `nessuna maggiorazione (lettura applicata al regime ${regimeResult.regime})`
-        : `nessuna maggiorazione (accessoriNonAci = ${input.accessoriNonAci})`,
+      ? `${euroIt(precedente)} × ${formatPercent(MAGGIORAZIONE_ACCESSORI)}`
+      : input.accessoriNonAci === "ACQUISTATI_DAL_LAVORATORE"
+        ? "non dovuta: accessori pagati dal dipendente"
+        : input.accessoriNonAci === "ASSENTI"
+          ? "non dovuta: nessun accessorio aggiunto"
+          : `non applicata (${NOMI_REGIME[regimeResult.regime]})`,
     valoreDopo: round2(valore),
   });
 
@@ -1014,8 +1039,8 @@ export function computeFringeBenefit(input, opzioni) {
   valore = (valore * giorni) / GIORNI_ANNO;
   breakdown.push({
     passo: 6,
-    descrizione: "Ragguaglio ai giorni di effettiva assegnazione",
-    operazione: `valore × ${giorni} / ${GIORNI_ANNO}`,
+    descrizione: "Giorni di assegnazione nell'anno",
+    operazione: `${euroIt(fringeBenefitAnnuoIntero)} × ${giorni} / ${GIORNI_ANNO}`,
     valoreDopo: round2(valore),
   });
 
@@ -1027,17 +1052,21 @@ export function computeFringeBenefit(input, opzioni) {
   // 148/2026).
   const trattenutaDeducibile = Math.min(input.sommeTrattenute, valore);
   const eccedenzaNonDeducibile = Math.max(0, input.sommeTrattenute - valore);
+  precedente = valore;
   valore = valore - trattenutaDeducibile; // mai negativo
   breakdown.push({
     passo: 7,
-    descrizione: "Somme trattenute al dipendente per l'uso personale",
-    operazione: `valore - min(${input.sommeTrattenute}, valore)`,
+    descrizione: "Somme addebitate al dipendente per l'uso privato",
+    operazione:
+      input.sommeTrattenute > 0
+        ? `${euroIt(precedente)} − ${euroIt(input.sommeTrattenute)}${eccedenzaNonDeducibile > 0 ? " (fino ad azzerare il valore)" : ""}`
+        : "nessuna",
     valoreDopo: round2(valore),
   });
 
   if (eccedenzaNonDeducibile > 0) {
     warnings.push(
-      `Trattenute eccedenti il valore convenzionale per € ${round2(eccedenzaNonDeducibile)}. ` +
+      `Trattenute eccedenti il valore convenzionale per ${euroIt(eccedenzaNonDeducibile)}. ` +
         "Non riducono il fringe benefit e vanno valutate separatamente " +
         "(risposta AdE 14/2026)."
     );

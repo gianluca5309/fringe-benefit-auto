@@ -24,7 +24,7 @@ let aciDataPromise = null;
 
 // ── Utility di formattazione ────────────────────────────────────────────
 
-const formatterEuro = new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR" });
+const formatterEuro = new Intl.NumberFormat("it-IT", { style: "currency", currency: "EUR", useGrouping: "always" });
 
 function formatEuro(x) {
   return x === null || x === undefined ? "—" : formatterEuro.format(x);
